@@ -30,8 +30,8 @@ TTS_RATE = os.environ.get("TTS_RATE") or "+8%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL") or "eleven_flash_v2_5"
 ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"  # George (official premade voice; works on Free API)
-VIDEO_STYLE = (os.environ.get("VIDEO_STYLE") or "editorial").lower()  # "editorial", "sketch", "chalkboard", or "full"
-FRAMED_STYLES = ("editorial", "sketch", "chalkboard")
+VIDEO_STYLE = (os.environ.get("VIDEO_STYLE") or "modern").lower()  # "modern", "chalkboard", "sketch", "editorial", or "full"
+FRAMED_STYLES = ("modern", "editorial", "sketch", "chalkboard")
 MEDIA_MODE = (os.environ.get("MEDIA_MODE") or "photos").lower()       # "photos", "videos" or "hybrid"
 FONT = os.environ.get("VIDEO_FONT") or ("Noto Sans Devanagari" if LANG == "hi" else "Noto Sans")
 
@@ -62,6 +62,14 @@ CHALK_CORAL = (251, 113, 133, 255)
 CHALK_MINT = (110, 231, 183, 255)
 SKETCH_BG = (250, 246, 235, 255)
 HIGHLIGHTER = (253, 224, 71, 175)
+
+MODERN_TOP = (11, 17, 32)
+MODERN_BOT = (24, 34, 56)
+MODERN_TEXT = (248, 250, 252, 255)
+MODERN_GOLD = (251, 191, 36, 255)
+MODERN_EMERALD = (52, 211, 153, 255)
+MODERN_CARD = (15, 23, 42, 238)
+MODERN_BORDER = (148, 163, 184, 110)
 
 
 def run(cmd):
@@ -952,7 +960,13 @@ def render_caption_card(text, path, chunk_idx=0):
     by0 = (CAPTION_H - box_h) // 2
 
     card = Image.new("RGBA", (W, CAPTION_H), (0, 0, 0, 0))
-    if VIDEO_STYLE == "chalkboard":
+    if VIDEO_STYLE == "modern":
+        _draw_shadow_card(
+            card, [bx0, by0, bx0 + box_w, by0 + box_h], radius=22,
+            fill=MODERN_CARD, border=MODERN_BORDER, border_w=2,
+            shadow_offset=(0, 8), shadow_blur=14, shadow_alpha=120,
+        )
+    elif VIDEO_STYLE == "chalkboard":
         _draw_shadow_card(
             card, [bx0, by0, bx0 + box_w, by0 + box_h], radius=14,
             fill=(32, 46, 40, 245), border=(226, 232, 240, 210), border_w=2,
@@ -978,7 +992,9 @@ def render_caption_card(text, path, chunk_idx=0):
     y = by0 + pad_y - bbox[1] - 2
     for tok, tw in zip(tokens, widths):
         is_num = bool(re.search(r"\d|%", tok))
-        if VIDEO_STYLE == "chalkboard":
+        if VIDEO_STYLE == "modern":
+            color = MODERN_GOLD if is_num else MODERN_TEXT
+        elif VIDEO_STYLE == "chalkboard":
             color = CHALK_YELLOW if is_num else CHALK_WHITE
         elif VIDEO_STYLE == "sketch":
             if is_num:
@@ -989,14 +1005,31 @@ def render_caption_card(text, path, chunk_idx=0):
         cd.text((x, y), tok, font=font, fill=color)
         x += tw + space_w
 
-    angle = -0.55 if chunk_idx % 2 == 0 else 0.45
-    card = card.rotate(angle, resample=Image.Resampling.BICUBIC, center=(W // 2, CAPTION_H // 2))
+    angle = 0.0 if VIDEO_STYLE == "modern" else (-0.55 if chunk_idx % 2 == 0 else 0.45)
+    if angle:
+        card = card.rotate(angle, resample=Image.Resampling.BICUBIC, center=(W // 2, CAPTION_H // 2))
     img.alpha_composite(card)
     img.save(path)
 
 
 def _board_canvas(style):
-    """Create the background board canvas (1080x1920) for editorial, sketch, or chalkboard."""
+    """Create the background board canvas (1080x1920) for modern, editorial, sketch, or chalkboard."""
+    if style == "modern":
+        img = Image.new("RGBA", (W, H), (*MODERN_TOP, 255))
+        draw = ImageDraw.Draw(img)
+        for yy in range(0, H, 4):
+            t = yy / H
+            r = int(MODERN_TOP[0] + (MODERN_BOT[0] - MODERN_TOP[0]) * t)
+            g = int(MODERN_TOP[1] + (MODERN_BOT[1] - MODERN_TOP[1]) * t)
+            b = int(MODERN_TOP[2] + (MODERN_BOT[2] - MODERN_TOP[2]) * t)
+            draw.rectangle([0, yy, W, yy + 4], fill=(r, g, b, 255))
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        gd.ellipse([120, 120, W - 120, 980], fill=(56, 189, 248, 34))
+        gd.ellipse([180, 980, W - 180, 1780], fill=(245, 158, 11, 22))
+        glow = glow.filter(ImageFilter.GaussianBlur(110))
+        img.alpha_composite(glow)
+        return img
     if style == "chalkboard":
         img = Image.new("RGBA", (W, H), CHALK_BG)
         draw = ImageDraw.Draw(img)
@@ -1029,6 +1062,7 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
     dev = LANG == "hi"
     heading = scene_heading(script, idx, total_scenes, scene)
     stat_badge = scene.get("stat") or extract_stat(scene["text"])
+    is_modern = VIDEO_STYLE == "modern"
     is_chalk = VIDEO_STYLE == "chalkboard"
     is_sketch = VIDEO_STYLE == "sketch"
 
@@ -1037,11 +1071,11 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
         sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         sd = ImageDraw.Draw(sh)
         sd.rounded_rectangle(
-            [CARD_X, CARD_Y + 10, CARD_X + CARD_W, CARD_Y + CARD_H + 10],
+            [CARD_X, CARD_Y + 12, CARD_X + CARD_W, CARD_Y + CARD_H + 12],
             radius=12 if (is_chalk or is_sketch) else CARD_R,
-            fill=(0, 0, 0, 115) if is_chalk else (25, 20, 15, 65),
+            fill=(0, 0, 0, 140) if (is_chalk or is_modern) else (25, 20, 15, 65),
         )
-        sh = sh.filter(ImageFilter.GaussianBlur(18))
+        sh = sh.filter(ImageFilter.GaussianBlur(22 if is_modern else 18))
         canvas.alpha_composite(sh)
 
         mask = Image.new("L", (W, H), 255)
@@ -1054,7 +1088,12 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
         canvas.putalpha(mask)
 
         draw = ImageDraw.Draw(canvas)
-        if is_chalk:
+        if is_modern:
+            draw.rounded_rectangle(
+                [CARD_X - 2, CARD_Y - 2, CARD_X + CARD_W + 2, CARD_Y + CARD_H + 2],
+                radius=CARD_R, outline=MODERN_BORDER, width=3,
+            )
+        elif is_chalk:
             _wobble_rect(draw, [CARD_X, CARD_Y, CARD_X + CARD_W, CARD_Y + CARD_H], CHALK_WHITE, width=5, seed=idx + 20, overshoot=10)
             _tape_strip(canvas, (CARD_X + 46, CARD_Y + 8), -26, fill=(250, 204, 21, 185))
             _tape_strip(canvas, (CARD_X + CARD_W - 46, CARD_Y + 8), 24, fill=(250, 204, 21, 185))
@@ -1077,8 +1116,11 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
                 lx = (W - lw) / 2
                 if is_sketch and li == len(lines) - 1:
                     draw.rounded_rectangle([lx - 10, hy + 18, lx + lw + 10, hy + 62], radius=8, fill=HIGHLIGHTER)
-                draw.text((lx, hy), line, font=h_font, fill=CHALK_WHITE if is_chalk else INK)
-                if is_chalk and li == len(lines) - 1:
+                draw.text((lx, hy), line, font=h_font, fill=MODERN_TEXT if is_modern else (CHALK_WHITE if is_chalk else INK))
+                if is_modern and li == len(lines) - 1:
+                    bar_w = min(lw * 0.55, 220)
+                    draw.rounded_rectangle([(W - bar_w) / 2, hy + 72, (W + bar_w) / 2, hy + 78], radius=3, fill=MODERN_GOLD)
+                elif is_chalk and li == len(lines) - 1:
                     _wobble_line(draw, (lx, hy + 68), (lx + lw, hy + 68), CHALK_YELLOW, width=5, seed=idx + 50)
                 hy += 68
     else:
@@ -1102,7 +1144,14 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
         s_font = get_font(38, bold=True)
         sw = int(ImageDraw.Draw(canvas).textlength(stat_badge, font=s_font)) + 52
         sx0, sy0 = CARD_X + 34, CARD_Y + CARD_H - 114
-        if is_chalk:
+        if is_modern:
+            _draw_shadow_card(
+                canvas, [sx0, sy0, sx0 + sw, sy0 + 74], radius=18,
+                fill=MODERN_CARD, border=MODERN_GOLD, border_w=3,
+                shadow_offset=(0, 8), shadow_blur=12, shadow_alpha=120,
+            )
+            ImageDraw.Draw(canvas).text((sx0 + 26, sy0 + 16), stat_badge, font=s_font, fill=MODERN_GOLD)
+        elif is_chalk:
             _draw_shadow_card(canvas, [sx0, sy0, sx0 + sw, sy0 + 74], radius=12, fill=(24, 34, 30, 240), border=None, shadow_offset=(0, 6), shadow_blur=10, shadow_alpha=95)
             d = ImageDraw.Draw(canvas)
             _wobble_rect(d, [sx0, sy0, sx0 + sw, sy0 + 74], CHALK_YELLOW, width=4, seed=idx + 70, overshoot=5)
@@ -1145,14 +1194,14 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
         box_w, box_h = 700, 82 + len(items) * 76
         cx0 = (W - box_w) // 2
         cy0 = CARD_Y + (CARD_H - box_h) // 2
-        card_fill = (26, 38, 33, 238) if is_chalk else (252, 250, 245, 242)
+        card_fill = MODERN_CARD if is_modern else ((26, 38, 33, 238) if is_chalk else (252, 250, 245, 242))
         _draw_shadow_card(
             canvas, [cx0, cy0, cx0 + box_w, cy0 + box_h],
             radius=16 if (is_chalk or is_sketch) else 28,
             fill=card_fill,
-            border=None if (is_chalk or is_sketch) else PILL_BORDER,
-            border_w=0 if (is_chalk or is_sketch) else 3,
-            shadow_offset=(0, 12), shadow_blur=20, shadow_alpha=110 if is_chalk else 95,
+            border=MODERN_BORDER if is_modern else (None if (is_chalk or is_sketch) else PILL_BORDER),
+            border_w=2 if is_modern else (0 if (is_chalk or is_sketch) else 3),
+            shadow_offset=(0, 12), shadow_blur=20, shadow_alpha=130 if (is_chalk or is_modern) else 95,
         )
         d = ImageDraw.Draw(canvas)
         if is_chalk:
@@ -1162,7 +1211,11 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
 
         iy = cy0 + 46
         for item in items:
-            if is_chalk:
+            if is_modern:
+                d.rounded_rectangle([cx0 + 52, iy + 2, cx0 + 96, iy + 46], radius=10, outline=MODERN_EMERALD, width=4, fill=(16, 185, 129, 36))
+                d.line([(cx0 + 62, iy + 25), (cx0 + 72, iy + 36), (cx0 + 90, iy + 10)], fill=MODERN_EMERALD, width=6)
+                d.text((cx0 + 122, iy + 1), item, font=c_font, fill=MODERN_TEXT)
+            elif is_chalk:
                 d.rounded_rectangle([cx0 + 52, iy + 2, cx0 + 96, iy + 46], radius=6, outline=CHALK_WHITE, width=4)
                 d.line([(cx0 + 62, iy + 25), (cx0 + 72, iy + 36), (cx0 + 90, iy + 10)], fill=CHALK_MINT, width=6)
                 d.text((cx0 + 122, iy + 1), item, font=c_font, fill=CHALK_WHITE)
@@ -1248,7 +1301,7 @@ def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
         next_idx = 1
 
     if is_framed:
-        bg_hex = "0x1A2621" if VIDEO_STYLE == "chalkboard" else ("0xFAF6EB" if VIDEO_STYLE == "sketch" else "0xF5F1E6")
+        bg_hex = "0x0B1120" if VIDEO_STYLE == "modern" else ("0x1A2621" if VIDEO_STYLE == "chalkboard" else ("0xFAF6EB" if VIDEO_STYLE == "sketch" else "0xF5F1E6"))
         f_parts.append(f"color=c={bg_hex}:s={W}x{H}:r=30:d={dur:.3f}[canvas]")
         f_parts.append(f"[canvas][vid]overlay={vx}:{vy}:shortest=1[placed]")
     else:
@@ -1387,7 +1440,7 @@ def build_video(script, out_path):
 
     # Top progress bar overlay (+ ASS subtitles for Hindi)
     bar_png = f"{WORK}/bar.png"
-    bar_color = CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT
+    bar_color = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT)
     Image.new("RGBA", (W, 10), bar_color).save(bar_png)
 
     v_filters = [f"[0:v][2:v]overlay=x='-W+W*t/{max(t_cursor, 0.5):.3f}':y=0[vbar]"]
