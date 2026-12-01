@@ -1,6 +1,7 @@
 """Builds a vertical Short from a script: Pexels/Pixabay B-roll + synced captions + editorial motion graphics."""
 import array
 import asyncio
+import base64
 import inspect
 import json
 import math
@@ -27,7 +28,10 @@ DEFAULT_VOICES = {
 VOICE = os.environ.get("TTS_VOICE") or DEFAULT_VOICES.get(LANG, "hi-IN-MadhurNeural")
 TTS_RATE = os.environ.get("TTS_RATE") or "+8%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
-VIDEO_STYLE = (os.environ.get("VIDEO_STYLE") or "editorial").lower()  # "editorial" or "full"
+ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL") or "eleven_flash_v2_5"
+ELEVENLABS_DEFAULT_VOICE = "zT03pEAEi0VHKciJODfn"  # Raju (Hindi conversational male)
+VIDEO_STYLE = (os.environ.get("VIDEO_STYLE") or "editorial").lower()  # "editorial", "sketch", "chalkboard", or "full"
+FRAMED_STYLES = ("editorial", "sketch", "chalkboard")
 MEDIA_MODE = (os.environ.get("MEDIA_MODE") or "photos").lower()       # "photos", "videos" or "hybrid"
 FONT = os.environ.get("VIDEO_FONT") or ("Noto Sans Devanagari" if LANG == "hi" else "Noto Sans")
 
@@ -40,7 +44,7 @@ XFADE_DUR = 0.22           # cross-transition between sub-clips
 WORK = "work"
 UA = {"User-Agent": "Mozilla/5.0"}
 
-# Editorial palette (warm notebook aesthetic)
+# Editorial & Sketch/Board palettes
 PAPER_BG = (245, 241, 230, 255)
 DOT_COLOR = (220, 212, 194, 255)
 INK = (28, 25, 23, 255)
@@ -50,6 +54,14 @@ ACCENT_SOFT = (252, 236, 232, 255)
 GREEN = (22, 128, 61, 255)
 PILL_BG = (252, 250, 245, 255)
 PILL_BORDER = (214, 206, 191, 255)
+
+CHALK_BG = (26, 38, 33, 255)
+CHALK_WHITE = (244, 244, 238, 255)
+CHALK_YELLOW = (250, 204, 21, 255)
+CHALK_CORAL = (251, 113, 133, 255)
+CHALK_MINT = (110, 231, 183, 255)
+SKETCH_BG = (250, 246, 235, 255)
+HIGHLIGHTER = (253, 224, 71, 175)
 
 
 def run(cmd):
@@ -322,22 +334,121 @@ def _map_timings_to_display(display_text, spoken_words, speech_dur):
     return mapped
 
 
+_EL_VOICE_CACHE = None
+
+
+def _alignment_to_words(alignment):
+    """Convert ElevenLabs character-level alignment into word timing dicts."""
+    if not isinstance(alignment, dict):
+        return []
+    chars = alignment.get("characters") or []
+    starts = alignment.get("character_start_times_seconds") or []
+    ends = alignment.get("character_end_times_seconds") or []
+    words, cur, w_start, w_end = [], [], None, 0.0
+    for ch, st, en in zip(chars, starts, ends):
+        if ch.isspace():
+            if cur:
+                words.append({"text": "".join(cur), "start": w_start, "dur": max(w_end - w_start, 0.06)})
+                cur, w_start = [], None
+        else:
+            if w_start is None:
+                w_start = float(st)
+            w_end = float(en)
+            cur.append(ch)
+    if cur:
+        words.append({"text": "".join(cur), "start": w_start, "dur": max(w_end - w_start, 0.06)})
+    return words
+
+
+def _discover_elevenlabs_voice(key):
+    global _EL_VOICE_CACHE
+    if _EL_VOICE_CACHE:
+        return _EL_VOICE_CACHE
+    req = urllib.request.Request(
+        "https://api.elevenlabs.io/v1/voices",
+        headers={"xi-api-key": key, "Accept": "application/json"},
+    )
+    with http_open(req, timeout=30, tries=2) as r:
+        voices = json.load(r).get("voices", [])
+    for v in voices:
+        labels = json.dumps(v.get("labels") or {}).lower()
+        if "hindi" in labels or "indian" in labels or "hindi" in (v.get("name") or "").lower():
+            _EL_VOICE_CACHE = v["voice_id"]
+            return _EL_VOICE_CACHE
+    if voices:
+        _EL_VOICE_CACHE = voices[0]["voice_id"]
+    return _EL_VOICE_CACHE
+
+
+def _elevenlabs_tts(text, out_mp3):
+    """Generate MP3 + word timings via ElevenLabs /with-timestamps. Returns word list or None."""
+    key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
+    if not key:
+        return None
+    voice_id = (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip() or _EL_VOICE_CACHE or ELEVENLABS_DEFAULT_VOICE
+
+    for attempt in range(2):
+        url = (
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps"
+            "?output_format=mp3_44100_128"
+        )
+        payload = json.dumps({
+            "text": text,
+            "model_id": ELEVENLABS_MODEL,
+            "voice_settings": {"stability": 0.45, "similarity_boost": 0.78},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
+        )
+        try:
+            with http_open(req, timeout=60, tries=2) as r:
+                data = json.load(r)
+            audio_b64 = data.get("audio_base64") or ""
+            if not audio_b64:
+                raise RuntimeError("ElevenLabs returned empty audio_base64")
+            with open(out_mp3, "wb") as f:
+                f.write(base64.b64decode(audio_b64))
+            return _alignment_to_words(data.get("alignment") or data.get("normalized_alignment"))
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:300]
+            print(f"ElevenLabs HTTP {e.code} (voice={voice_id}): {body}")
+            if e.code in (402, 404) and attempt == 0 and not (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip():
+                alt = _discover_elevenlabs_voice(key)
+                if alt and alt != voice_id:
+                    voice_id = alt
+                    continue
+            raise
+    return None
+
+
 def tts_scene(caption_text, out_wav, work_dir, idx, spoken_text=None):
-    """Synthesize speech, trim dead air, and return (total_dur, speech_dur, word_timings)."""
+    """Synthesize speech (ElevenLabs -> edge-tts -> gTTS), trim dead air, return (total_dur, speech_dur, words)."""
     speak = spoken_text or caption_text
     raw_mp3 = f"{work_dir}/raw_s{idx}.mp3"
     tmp_wav = f"{work_dir}/tmp_s{idx}.wav"
     words = []
-    used_edge = False
+    ready = False
 
-    try:
-        words = asyncio.run(_edge_tts_stream(speak, raw_mp3))
-        if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
-            used_edge = True
-    except Exception as e:
-        print("edge-tts failed, trying gTTS:", e)
+    if (os.environ.get("ELEVENLABS_API_KEY") or "").strip():
+        try:
+            el_words = _elevenlabs_tts(speak, raw_mp3)
+            if el_words is not None and os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
+                words = el_words
+                ready = True
+        except Exception as e:
+            print("ElevenLabs TTS failed, falling back to edge-tts:", e)
 
-    if not used_edge:
+    if not ready:
+        try:
+            words = asyncio.run(_edge_tts_stream(speak, raw_mp3))
+            if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
+                ready = True
+        except Exception as e:
+            print("edge-tts failed, trying gTTS:", e)
+
+    if not ready:
         from gtts import gTTS
         is_hi = LANG == "hi" or any("\u0900" <= ch <= "\u097f" for ch in speak)
         gTTS(speak, lang="hi" if is_hi else "en", tld="co.in").save(raw_mp3)
@@ -738,8 +849,64 @@ def _draw_shadow_card(canvas, box, radius, fill, border=None, border_w=2, shadow
     draw.rounded_rectangle(box, radius=radius, fill=fill, outline=border, width=border_w if border else 0)
 
 
+def _wobble_line(draw, p0, p1, color, width=5, seed=1, passes=2, jitter=2.2):
+    """Draw a deterministic hand-sketched marker or chalk line."""
+    rng = random.Random(seed)
+    x0, y0 = p0
+    x1, y1 = p1
+    steps = max(int(math.hypot(x1 - x0, y1 - y0) / 36), 6)
+    for p in range(passes):
+        pts = []
+        for s in range(steps + 1):
+            t = s / steps
+            bx = x0 + (x1 - x0) * t
+            by = y0 + (y1 - y0) * t
+            if 0 < s < steps:
+                bx += rng.uniform(-jitter, jitter)
+                by += rng.uniform(-jitter, jitter)
+            pts.append((bx, by))
+        col = color if p == 0 else (color[0], color[1], color[2], max(color[3] // 2, 70))
+        draw.line(pts, fill=col, width=max(1, width - p), joint="curve")
+
+
+def _wobble_rect(draw, box, color, width=5, seed=1, overshoot=7):
+    x0, y0, x1, y1 = box
+    _wobble_line(draw, (x0 - overshoot, y0), (x1 + overshoot, y0), color, width, seed + 1)
+    _wobble_line(draw, (x1, y0 - overshoot), (x1, y1 + overshoot), color, width, seed + 2)
+    _wobble_line(draw, (x1 + overshoot, y1), (x0 - overshoot, y1), color, width, seed + 3)
+    _wobble_line(draw, (x0, y1 + overshoot), (x0, y0 - overshoot), color, width, seed + 4)
+
+
+def _hand_arrow(draw, start, end, color, width=5, seed=1):
+    """Draw a hand-drawn curved arrow pointing from start -> end."""
+    rng = random.Random(seed)
+    x0, y0 = start
+    x1, y1 = end
+    cx = (x0 + x1) / 2 - 22
+    cy = (y0 + y1) / 2 - 26
+    pts = []
+    for s in range(15):
+        t = s / 14
+        px = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t ** 2 * x1 + rng.uniform(-1.2, 1.2)
+        py = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t ** 2 * y1 + rng.uniform(-1.2, 1.2)
+        pts.append((px, py))
+    draw.line(pts, fill=color, width=width, joint="curve")
+    ang = math.atan2(y1 - cy, x1 - cx)
+    for da in (-2.55, 2.55):
+        draw.line([(x1, y1), (x1 + 22 * math.cos(ang + da), y1 + 22 * math.sin(ang + da))], fill=color, width=width)
+
+
+def _tape_strip(canvas, center, angle_deg, fill=(232, 217, 182, 210)):
+    tw, th = 128, 36
+    tape = Image.new("RGBA", (tw + 20, th + 20), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tape)
+    td.rectangle([10, 10, 10 + tw, 10 + th], fill=fill, outline=(195, 178, 142, 180), width=2)
+    tape = tape.rotate(angle_deg, resample=Image.Resampling.BICUBIC, expand=True)
+    canvas.alpha_composite(tape, (int(center[0] - tape.width // 2), int(center[1] - tape.height // 2)))
+
+
 def render_caption_card(text, path, chunk_idx=0):
-    """Render a paper-cutout caption pill PNG (1080 x CAPTION_H) with keyword accent."""
+    """Render a paper-cutout, sketch-ink, or chalkboard caption card PNG."""
     img = Image.new("RGBA", (W, CAPTION_H), (0, 0, 0, 0))
     font = get_font(56, bold=True)
     probe_draw = ImageDraw.Draw(img)
@@ -764,23 +931,40 @@ def render_caption_card(text, path, chunk_idx=0):
     by0 = (CAPTION_H - box_h) // 2
 
     card = Image.new("RGBA", (W, CAPTION_H), (0, 0, 0, 0))
-    _draw_shadow_card(
-        card,
-        [bx0, by0, bx0 + box_w, by0 + box_h],
-        radius=20,
-        fill=PILL_BG,
-        border=PILL_BORDER,
-        border_w=2,
-        shadow_offset=(0, 7),
-        shadow_blur=12,
-        shadow_alpha=52,
-    )
+    if VIDEO_STYLE == "chalkboard":
+        _draw_shadow_card(
+            card, [bx0, by0, bx0 + box_w, by0 + box_h], radius=14,
+            fill=(32, 46, 40, 245), border=(226, 232, 240, 210), border_w=2,
+            shadow_offset=(0, 6), shadow_blur=10, shadow_alpha=90,
+        )
+        _wobble_rect(ImageDraw.Draw(card), [bx0 + 4, by0 + 4, bx0 + box_w - 4, by0 + box_h - 4], (244, 244, 238, 175), width=3, seed=chunk_idx + 10, overshoot=4)
+    elif VIDEO_STYLE == "sketch":
+        _draw_shadow_card(
+            card, [bx0, by0, bx0 + box_w, by0 + box_h], radius=10,
+            fill=(255, 253, 245, 248), border=None, border_w=0,
+            shadow_offset=(0, 6), shadow_blur=10, shadow_alpha=48,
+        )
+        _wobble_rect(ImageDraw.Draw(card), [bx0 + 3, by0 + 3, bx0 + box_w - 3, by0 + box_h - 3], INK, width=4, seed=chunk_idx + 10, overshoot=5)
+    else:
+        _draw_shadow_card(
+            card, [bx0, by0, bx0 + box_w, by0 + box_h], radius=20,
+            fill=PILL_BG, border=PILL_BORDER, border_w=2,
+            shadow_offset=(0, 7), shadow_blur=12, shadow_alpha=52,
+        )
+
     cd = ImageDraw.Draw(card)
     x = (W - total_w) / 2
     y = by0 + pad_y - bbox[1] - 2
     for tok, tw in zip(tokens, widths):
         is_num = bool(re.search(r"\d|%", tok))
-        color = ACCENT if is_num else INK
+        if VIDEO_STYLE == "chalkboard":
+            color = CHALK_YELLOW if is_num else CHALK_WHITE
+        elif VIDEO_STYLE == "sketch":
+            if is_num:
+                cd.rounded_rectangle([x - 6, y + 6, x + tw + 6, y + text_h + 6], radius=6, fill=HIGHLIGHTER)
+            color = ACCENT if is_num else INK
+        else:
+            color = ACCENT if is_num else INK
         cd.text((x, y), tok, font=font, fill=color)
         x += tw + space_w
 
@@ -790,62 +974,93 @@ def render_caption_card(text, path, chunk_idx=0):
     img.save(path)
 
 
-def _dot_grid_paper():
-    """Create the warm cream dot-grid notebook canvas (1080x1920)."""
+def _board_canvas(style):
+    """Create the background board canvas (1080x1920) for editorial, sketch, or chalkboard."""
+    if style == "chalkboard":
+        img = Image.new("RGBA", (W, H), CHALK_BG)
+        draw = ImageDraw.Draw(img)
+        rng = random.Random(99)
+        for _ in range(900):
+            xx = rng.randint(0, W)
+            yy = rng.randint(0, H)
+            r = rng.randint(1, 3)
+            a = rng.randint(10, 28)
+            draw.ellipse([xx - r, yy - r, xx + r, yy + r], fill=(235, 240, 236, a))
+        _wobble_rect(draw, [22, 26, W - 22, H - 26], (244, 244, 238, 65), width=3, seed=7, overshoot=8)
+        return img
+    if style == "sketch":
+        img = Image.new("RGBA", (W, H), SKETCH_BG)
+        draw = ImageDraw.Draw(img)
+        for yy in range(44, H, 48):
+            draw.line([(0, yy), (W, yy)], fill=(214, 224, 238, 120), width=2)
+        draw.line([(72, 0), (72, H)], fill=(238, 175, 175, 130), width=2)
+        return img
     img = Image.new("RGBA", (W, H), PAPER_BG)
     draw = ImageDraw.Draw(img)
-    step = 40
-    for yy in range(28, H, step):
-        for xx in range(28, W, step):
+    for yy in range(28, H, 40):
+        for xx in range(28, W, 40):
             draw.ellipse([xx - 2, yy - 2, xx + 2, yy + 2], fill=DOT_COLOR)
     return img
 
 
 def render_scene_hud(script, idx, total_scenes, scene, path):
-    """Render the scene frame overlay PNG (1080x1920): paper matte + header + stat sticker + closing card."""
+    """Render scene frame overlay PNG (1080x1920): board matte + header + stat sticker + closing card."""
     dev = LANG == "hi"
     heading = scene_heading(script, idx, total_scenes, scene)
     stat_badge = scene.get("stat") or extract_stat(scene["text"])
+    is_chalk = VIDEO_STYLE == "chalkboard"
+    is_sketch = VIDEO_STYLE == "sketch"
 
-    if VIDEO_STYLE == "editorial":
-        canvas = _dot_grid_paper()
-        # Drop shadow behind the rounded video viewport
+    if VIDEO_STYLE in FRAMED_STYLES:
+        canvas = _board_canvas(VIDEO_STYLE)
         sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         sd = ImageDraw.Draw(sh)
         sd.rounded_rectangle(
             [CARD_X, CARD_Y + 10, CARD_X + CARD_W, CARD_Y + CARD_H + 10],
-            radius=CARD_R,
-            fill=(25, 20, 15, 65),
+            radius=12 if (is_chalk or is_sketch) else CARD_R,
+            fill=(0, 0, 0, 115) if is_chalk else (25, 20, 15, 65),
         )
         sh = sh.filter(ImageFilter.GaussianBlur(18))
         canvas.alpha_composite(sh)
 
-        # Cut out a clean rounded window using alpha mask
         mask = Image.new("L", (W, H), 255)
         md = ImageDraw.Draw(mask)
-        md.rounded_rectangle([CARD_X, CARD_Y, CARD_X + CARD_W, CARD_Y + CARD_H], radius=CARD_R, fill=0)
+        md.rounded_rectangle(
+            [CARD_X, CARD_Y, CARD_X + CARD_W, CARD_Y + CARD_H],
+            radius=10 if (is_chalk or is_sketch) else CARD_R,
+            fill=0,
+        )
         canvas.putalpha(mask)
 
-        # Subtle crisp border around the window
         draw = ImageDraw.Draw(canvas)
-        draw.rounded_rectangle(
-            [CARD_X - 1, CARD_Y - 1, CARD_X + CARD_W + 1, CARD_Y + CARD_H + 1],
-            radius=CARD_R,
-            outline=(210, 202, 186, 255),
-            width=3,
-        )
+        if is_chalk:
+            _wobble_rect(draw, [CARD_X, CARD_Y, CARD_X + CARD_W, CARD_Y + CARD_H], CHALK_WHITE, width=5, seed=idx + 20, overshoot=10)
+            _tape_strip(canvas, (CARD_X + 46, CARD_Y + 8), -26, fill=(250, 204, 21, 185))
+            _tape_strip(canvas, (CARD_X + CARD_W - 46, CARD_Y + 8), 24, fill=(250, 204, 21, 185))
+        elif is_sketch:
+            _wobble_rect(draw, [CARD_X, CARD_Y, CARD_X + CARD_W, CARD_Y + CARD_H], INK, width=5, seed=idx + 20, overshoot=10)
+            _tape_strip(canvas, (CARD_X + 52, CARD_Y + 6), -24)
+            _tape_strip(canvas, (CARD_X + CARD_W - 52, CARD_Y + 6), 22)
+        else:
+            draw.rounded_rectangle(
+                [CARD_X - 1, CARD_Y - 1, CARD_X + CARD_W + 1, CARD_Y + CARD_H + 1],
+                radius=CARD_R, outline=(210, 202, 186, 255), width=3,
+            )
 
-        # Bold editorial headline above video card (clean, no Point/Hook/Recap tag)
         if not dev and heading:
             h_font = get_font(56 if idx == 0 else 60, bold=True)
             lines = wrap_text(draw, heading, h_font, W - 120, max_lines=2)
-            hy = 132 if len(lines) == 2 else 172
-            for line in lines:
+            hy = 128 if len(lines) == 2 else 168
+            for li, line in enumerate(lines):
                 lw = draw.textlength(line, font=h_font)
-                draw.text(((W - lw) / 2, hy), line, font=h_font, fill=INK)
+                lx = (W - lw) / 2
+                if is_sketch and li == len(lines) - 1:
+                    draw.rounded_rectangle([lx - 10, hy + 18, lx + lw + 10, hy + 62], radius=8, fill=HIGHLIGHTER)
+                draw.text((lx, hy), line, font=h_font, fill=CHALK_WHITE if is_chalk else INK)
+                if is_chalk and li == len(lines) - 1:
+                    _wobble_line(draw, (lx, hy + 68), (lx + lw, hy + 68), CHALK_YELLOW, width=5, seed=idx + 50)
                 hy += 68
     else:
-        # Full-bleed HUD: subtle top gradient + clean headline
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         draw = ImageDraw.Draw(canvas)
         for y_row in range(0, 360):
@@ -861,25 +1076,32 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
                 draw.text(((W - lw) / 2, hy), line, font=h_font, fill=(255, 255, 255, 255))
                 hy += 64
 
-    # Stat sticker pill inside bottom-left of video frame
+    # Stat sticker pill (+ hand-drawn arrow in sketch/chalkboard)
     if not dev and stat_badge and idx > 0 and idx < total_scenes - 1:
         s_font = get_font(38, bold=True)
         sw = int(ImageDraw.Draw(canvas).textlength(stat_badge, font=s_font)) + 52
-        sx0, sy0 = CARD_X + 34, CARD_Y + CARD_H - 110
-        _draw_shadow_card(
-            canvas,
-            [sx0, sy0, sx0 + sw, sy0 + 74],
-            radius=18,
-            fill=(255, 253, 248, 245),
-            border=ACCENT,
-            border_w=3,
-            shadow_offset=(0, 6),
-            shadow_blur=10,
-            shadow_alpha=70,
-        )
-        ImageDraw.Draw(canvas).text((sx0 + 26, sy0 + 16), stat_badge, font=s_font, fill=ACCENT)
+        sx0, sy0 = CARD_X + 34, CARD_Y + CARD_H - 114
+        if is_chalk:
+            _draw_shadow_card(canvas, [sx0, sy0, sx0 + sw, sy0 + 74], radius=12, fill=(24, 34, 30, 240), border=None, shadow_offset=(0, 6), shadow_blur=10, shadow_alpha=95)
+            d = ImageDraw.Draw(canvas)
+            _wobble_rect(d, [sx0, sy0, sx0 + sw, sy0 + 74], CHALK_YELLOW, width=4, seed=idx + 70, overshoot=5)
+            d.text((sx0 + 26, sy0 + 16), stat_badge, font=s_font, fill=CHALK_YELLOW)
+            _hand_arrow(d, (sx0 + sw + 14, sy0 + 24), (sx0 + sw + 108, sy0 - 44), CHALK_YELLOW, width=5, seed=idx + 90)
+        elif is_sketch:
+            _draw_shadow_card(canvas, [sx0, sy0, sx0 + sw, sy0 + 74], radius=10, fill=(255, 253, 244, 248), border=None, shadow_offset=(0, 6), shadow_blur=10, shadow_alpha=65)
+            d = ImageDraw.Draw(canvas)
+            _wobble_rect(d, [sx0, sy0, sx0 + sw, sy0 + 74], ACCENT, width=4, seed=idx + 70, overshoot=5)
+            d.text((sx0 + 26, sy0 + 16), stat_badge, font=s_font, fill=ACCENT)
+            _hand_arrow(d, (sx0 + sw + 14, sy0 + 24), (sx0 + sw + 108, sy0 - 44), ACCENT, width=5, seed=idx + 90)
+        else:
+            _draw_shadow_card(
+                canvas, [sx0, sy0, sx0 + sw, sy0 + 74], radius=18,
+                fill=(255, 253, 248, 245), border=ACCENT, border_w=3,
+                shadow_offset=(0, 6), shadow_blur=10, shadow_alpha=70,
+            )
+            ImageDraw.Draw(canvas).text((sx0 + 26, sy0 + 16), stat_badge, font=s_font, fill=ACCENT)
 
-    # Closing Notebook Checklist Card on the final scene
+    # Closing Notebook/Board Checklist Card on the final scene
     if not dev and idx == total_scenes - 1:
         if script.get("takeaways"):
             items = script["takeaways"]
@@ -902,24 +1124,31 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
         box_w, box_h = 700, 82 + len(items) * 76
         cx0 = (W - box_w) // 2
         cy0 = CARD_Y + (CARD_H - box_h) // 2
+        card_fill = (26, 38, 33, 238) if is_chalk else (252, 250, 245, 242)
         _draw_shadow_card(
-            canvas,
-            [cx0, cy0, cx0 + box_w, cy0 + box_h],
-            radius=28,
-            fill=(252, 250, 245, 242),
-            border=PILL_BORDER,
-            border_w=3,
-            shadow_offset=(0, 12),
-            shadow_blur=20,
-            shadow_alpha=95,
+            canvas, [cx0, cy0, cx0 + box_w, cy0 + box_h],
+            radius=16 if (is_chalk or is_sketch) else 28,
+            fill=card_fill,
+            border=None if (is_chalk or is_sketch) else PILL_BORDER,
+            border_w=0 if (is_chalk or is_sketch) else 3,
+            shadow_offset=(0, 12), shadow_blur=20, shadow_alpha=110 if is_chalk else 95,
         )
         d = ImageDraw.Draw(canvas)
+        if is_chalk:
+            _wobble_rect(d, [cx0, cy0, cx0 + box_w, cy0 + box_h], CHALK_WHITE, width=4, seed=101, overshoot=6)
+        elif is_sketch:
+            _wobble_rect(d, [cx0, cy0, cx0 + box_w, cy0 + box_h], INK, width=4, seed=101, overshoot=6)
+
         iy = cy0 + 46
         for item in items:
-            # Green checkmark box
-            d.rounded_rectangle([cx0 + 52, iy + 2, cx0 + 96, iy + 46], radius=8, outline=INK, width=4, fill=(236, 253, 245, 255))
-            d.line([(cx0 + 62, iy + 25), (cx0 + 72, iy + 36), (cx0 + 90, iy + 10)], fill=GREEN, width=6)
-            d.text((cx0 + 122, iy + 1), item, font=c_font, fill=INK)
+            if is_chalk:
+                d.rounded_rectangle([cx0 + 52, iy + 2, cx0 + 96, iy + 46], radius=6, outline=CHALK_WHITE, width=4)
+                d.line([(cx0 + 62, iy + 25), (cx0 + 72, iy + 36), (cx0 + 90, iy + 10)], fill=CHALK_MINT, width=6)
+                d.text((cx0 + 122, iy + 1), item, font=c_font, fill=CHALK_WHITE)
+            else:
+                d.rounded_rectangle([cx0 + 52, iy + 2, cx0 + 96, iy + 46], radius=8, outline=INK, width=4, fill=(236, 253, 245, 255))
+                d.line([(cx0 + 62, iy + 25), (cx0 + 72, iy + 36), (cx0 + 90, iy + 10)], fill=GREEN, width=6)
+                d.text((cx0 + 122, iy + 1), item, font=c_font, fill=INK)
             iy += 76
 
     canvas.save(path)
@@ -928,19 +1157,21 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
 # ---------------- audio SFX & mastering ----------------
 
 def make_whoosh_wav(path, dur=0.18, rate=44100):
-    """Synthesize a soft filtered air/paper whoosh SFX in pure Python."""
+    """Synthesize a soft scene transition SFX (chalk/marker scribble or air whoosh)."""
     n = int(dur * rate)
     samples = array.array("h")
     rng = random.Random(42)
     lp = 0.0
+    is_board = VIDEO_STYLE in ("sketch", "chalkboard")
     for i in range(n):
         t = i / n
-        env = math.sin(math.pi * t) ** 1.6
+        env = math.sin(math.pi * t) ** (1.1 if is_board else 1.6)
+        if is_board:
+            env *= 0.65 + 0.35 * math.sin(2 * math.pi * 18 * t)
         noise = rng.uniform(-1.0, 1.0)
-        # Smooth sweep low-pass filter
-        alpha = 0.08 + 0.25 * math.sin(math.pi * t)
+        alpha = (0.16 + 0.35 * t) if is_board else (0.08 + 0.25 * math.sin(math.pi * t))
         lp = lp + alpha * (noise - lp)
-        val = int(max(-1.0, min(1.0, lp * env * 0.28)) * 32767)
+        val = int(max(-1.0, min(1.0, lp * env * (0.22 if is_board else 0.28))) * 32767)
         samples.append(val)
     with wave.open(path, "wb") as wf:
         wf.setnchannels(1)
@@ -966,8 +1197,9 @@ def _clip_filter(w, h, dur, zoom_in=True, is_photo=False):
 
 def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
     """Assemble motion photos/clips (1 or 2 sub-cuts) + HUD matte + caption cards for one scene."""
-    vw, vh = (CARD_W, CARD_H) if VIDEO_STYLE == "editorial" else (W, H)
-    vx, vy = (CARD_X, CARD_Y) if VIDEO_STYLE == "editorial" else (0, 0)
+    is_framed = VIDEO_STYLE in FRAMED_STYLES
+    vw, vh = (CARD_W, CARD_H) if is_framed else (W, H)
+    vx, vy = (CARD_X, CARD_Y) if is_framed else (0, 0)
 
     cmd = ["ffmpeg", "-y"]
     if len(media_items) >= 2 and dur >= SUBCLIP_MIN_DUR:
@@ -994,8 +1226,9 @@ def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
         f_parts = [f"[0:v]{_clip_filter(vw, vh, dur, zoom_in=(idx % 2 == 0), is_photo=(k0 == 'photo'))},trim=duration={dur:.3f},setpts=PTS-STARTPTS[vid]"]
         next_idx = 1
 
-    if VIDEO_STYLE == "editorial":
-        f_parts.append(f"color=c=0xF5F1E6:s={W}x{H}:r=30:d={dur:.3f}[canvas]")
+    if is_framed:
+        bg_hex = "0x1A2621" if VIDEO_STYLE == "chalkboard" else ("0xFAF6EB" if VIDEO_STYLE == "sketch" else "0xF5F1E6")
+        f_parts.append(f"color=c={bg_hex}:s={W}x{H}:r=30:d={dur:.3f}[canvas]")
         f_parts.append(f"[canvas][vid]overlay={vx}:{vy}:shortest=1[placed]")
     else:
         f_parts.append("[vid]copy[placed]")
@@ -1133,7 +1366,8 @@ def build_video(script, out_path):
 
     # Top progress bar overlay (+ ASS subtitles for Hindi)
     bar_png = f"{WORK}/bar.png"
-    Image.new("RGBA", (W, 10), ACCENT).save(bar_png)
+    bar_color = CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT
+    Image.new("RGBA", (W, 10), bar_color).save(bar_png)
 
     v_filters = [f"[0:v][2:v]overlay=x='-W+W*t/{max(t_cursor, 0.5):.3f}':y=0[vbar]"]
     if use_ass:
@@ -1150,8 +1384,11 @@ def build_video(script, out_path):
         "-i", bar_png,
         "-filter_complex", ";".join(v_filters),
         "-map", v_map, "-map", "1:a",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest", out_path,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+        "-maxrate", "3500k", "-bufsize", "7000k", "-g", "60",
+        "-profile:v", "high", "-level", "4.0", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000",
+        "-movflags", "+faststart", "-shortest", out_path,
     ])
 
     print(f"Built {out_path}: {probe(out_path):.1f}s, style={VIDEO_STYLE}, footage by {credits}")
