@@ -29,7 +29,7 @@ VOICE = os.environ.get("TTS_VOICE") or DEFAULT_VOICES.get(LANG, "hi-IN-MadhurNeu
 TTS_RATE = os.environ.get("TTS_RATE") or "+8%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL") or "eleven_flash_v2_5"
-ELEVENLABS_DEFAULT_VOICE = "zT03pEAEi0VHKciJODfn"  # Raju (Hindi conversational male)
+ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"  # George (official premade voice; works on Free API)
 VIDEO_STYLE = (os.environ.get("VIDEO_STYLE") or "editorial").lower()  # "editorial", "sketch", "chalkboard", or "full"
 FRAMED_STYLES = ("editorial", "sketch", "chalkboard")
 MEDIA_MODE = (os.environ.get("MEDIA_MODE") or "photos").lower()       # "photos", "videos" or "hybrid"
@@ -370,13 +370,16 @@ def _discover_elevenlabs_voice(key):
     )
     with http_open(req, timeout=30, tries=2) as r:
         voices = json.load(r).get("voices", [])
-    for v in voices:
+    # Free API plans can only use premade/cloned/generated voices (library/professional voices return 402)
+    free_ok = [v for v in voices if (v.get("category") or "").lower() in ("premade", "cloned", "generated")]
+    pool = free_ok or voices
+    for v in pool:
         labels = json.dumps(v.get("labels") or {}).lower()
         if "hindi" in labels or "indian" in labels or "hindi" in (v.get("name") or "").lower():
             _EL_VOICE_CACHE = v["voice_id"]
             return _EL_VOICE_CACHE
-    if voices:
-        _EL_VOICE_CACHE = voices[0]["voice_id"]
+    if pool:
+        _EL_VOICE_CACHE = pool[0]["voice_id"]
     return _EL_VOICE_CACHE
 
 
@@ -385,7 +388,7 @@ def _elevenlabs_tts(text, out_mp3):
     key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
     if not key:
         return None
-    voice_id = (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip() or _EL_VOICE_CACHE or ELEVENLABS_DEFAULT_VOICE
+    voice_id = _EL_VOICE_CACHE or (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip() or ELEVENLABS_DEFAULT_VOICE
 
     for attempt in range(2):
         url = (
@@ -414,9 +417,10 @@ def _elevenlabs_tts(text, out_mp3):
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:300]
             print(f"ElevenLabs HTTP {e.code} (voice={voice_id}): {body}")
-            if e.code in (402, 404) and attempt == 0 and not (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip():
-                alt = _discover_elevenlabs_voice(key)
+            if e.code in (402, 404) and attempt == 0:
+                alt = _discover_elevenlabs_voice(key) or ELEVENLABS_DEFAULT_VOICE
                 if alt and alt != voice_id:
+                    print(f"Switching to ElevenLabs premade/account voice: {alt}")
                     voice_id = alt
                     continue
             raise
