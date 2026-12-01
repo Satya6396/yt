@@ -423,58 +423,75 @@ def _elevenlabs_tts(text, out_mp3):
     return None
 
 
-def tts_scene(caption_text, out_wav, work_dir, idx, spoken_text=None):
-    """Synthesize speech (ElevenLabs -> edge-tts -> gTTS), trim dead air, return (total_dur, speech_dur, words)."""
-    speak = spoken_text or caption_text
-    raw_mp3 = f"{work_dir}/raw_s{idx}.mp3"
-    tmp_wav = f"{work_dir}/tmp_s{idx}.wav"
-    words = []
-    ready = False
+def _synth_with_provider(provider, speak_text, raw_mp3):
+    """Synthesize a single clip with a fixed provider ('elevenlabs', 'edge', or 'gtts')."""
+    if provider == "elevenlabs":
+        el_words = _elevenlabs_tts(speak_text, raw_mp3)
+        if el_words is None or not os.path.exists(raw_mp3) or os.path.getsize(raw_mp3) <= 1000:
+            raise RuntimeError("ElevenLabs produced empty audio")
+        return el_words
+    if provider == "edge":
+        last_err = None
+        for attempt in range(3):
+            try:
+                words = asyncio.run(_edge_tts_stream(speak_text, raw_mp3))
+                if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
+                    return words
+            except Exception as e:
+                last_err = e
+                time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError(f"edge-tts failed after 3 attempts: {last_err}")
+    from gtts import gTTS
+    is_hi = LANG == "hi" or any("\u0900" <= ch <= "\u097f" for ch in speak_text)
+    gTTS(speak_text, lang="hi" if is_hi else "en", tld="co.in").save(raw_mp3)
+    return []
 
+
+def synthesize_all_scenes(scenes, tts_texts, work_dir):
+    """Guarantee every scene in the video uses the SAME voice provider (no mid-video voice switches)."""
+    providers = []
     if (os.environ.get("ELEVENLABS_API_KEY") or "").strip():
-        try:
-            el_words = _elevenlabs_tts(speak, raw_mp3)
-            if el_words is not None and os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
-                words = el_words
-                ready = True
-        except Exception as e:
-            print("ElevenLabs TTS failed, falling back to edge-tts:", e)
+        providers.append("elevenlabs")
+    providers.extend(["edge", "gtts"])
 
-    if not ready:
-        try:
-            words = asyncio.run(_edge_tts_stream(speak, raw_mp3))
-            if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
-                ready = True
-        except Exception as e:
-            print("edge-tts failed, trying gTTS:", e)
-
-    if not ready:
-        from gtts import gTTS
-        is_hi = LANG == "hi" or any("\u0900" <= ch <= "\u097f" for ch in speak)
-        gTTS(speak, lang="hi" if is_hi else "en", tld="co.in").save(raw_mp3)
-        words = []
-
-    run(["ffmpeg", "-y", "-i", raw_mp3, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp_wav])
-    trim_start, speech_dur, total_dur = _trim_silence_wav(tmp_wav, out_wav, pad_sec=PAD)
-
-    for p in (raw_mp3, tmp_wav):
-        if os.path.exists(p):
-            os.remove(p)
-
-    if words:
-        aligned = []
-        for w in words:
-            st = max(0.0, w["start"] - trim_start)
-            if st < speech_dur:
-                aligned.append({
-                    "text": w["text"],
-                    "start": st,
-                    "dur": min(w["dur"], max(speech_dur - st, 0.05)),
-                })
-        words = aligned
-
-    words = _map_timings_to_display(caption_text, words, speech_dur)
-    return total_dur, speech_dur, words
+    for provider in providers:
+        results = []
+        ok = True
+        for i, (sc, speak) in enumerate(zip(scenes, tts_texts)):
+            raw_mp3 = f"{work_dir}/raw_s{i}.mp3"
+            tmp_wav = f"{work_dir}/tmp_s{i}.wav"
+            out_wav = f"{work_dir}/s{i}.wav"
+            try:
+                words = _synth_with_provider(provider, speak, raw_mp3)
+                run(["ffmpeg", "-y", "-i", raw_mp3, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp_wav])
+                trim_start, speech_dur, total_dur = _trim_silence_wav(tmp_wav, out_wav, pad_sec=PAD)
+                if words:
+                    aligned = []
+                    for w in words:
+                        st = max(0.0, w["start"] - trim_start)
+                        if st < speech_dur:
+                            aligned.append({
+                                "text": w["text"],
+                                "start": st,
+                                "dur": min(w["dur"], max(speech_dur - st, 0.05)),
+                            })
+                    words = aligned
+                mapped = _map_timings_to_display(sc["text"], words, speech_dur)
+                results.append((total_dur, speech_dur, mapped))
+                if provider == "elevenlabs":
+                    time.sleep(0.35)
+            except Exception as e:
+                print(f"TTS provider '{provider}' failed on scene {i}: {e}")
+                ok = False
+                break
+            finally:
+                for p in (raw_mp3, tmp_wav):
+                    if os.path.exists(p):
+                        os.remove(p)
+        if ok:
+            print(f"TTS provider locked for all {len(scenes)} scenes: {provider}")
+            return results
+    raise RuntimeError("All TTS providers failed.")
 
 
 # ---------------- footage (Pexels + Pixabay fallback) ----------------
@@ -1273,13 +1290,13 @@ def build_video(script, out_path):
     total_scenes = len(script["scenes"])
     use_ass = (LANG == "hi")
     tts_texts = _to_devanagari_scenes([sc["text"] for sc in script["scenes"]])
+    audio_timings = synthesize_all_scenes(script["scenes"], tts_texts, WORK)
 
     for i, sc in enumerate(script["scenes"]):
-        wav = f"{WORK}/s{i}.wav"
         hud = f"{WORK}/hud{i}.png"
         seg = f"{WORK}/v{i}.mp4"
 
-        dur, speech_dur, words = tts_scene(sc["text"], wav, WORK, i, spoken_text=tts_texts[i])
+        dur, speech_dur, words = audio_timings[i]
         chunks = group_word_chunks(words, speech_dur)
 
         cap_overlays = []
