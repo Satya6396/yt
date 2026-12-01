@@ -32,7 +32,7 @@ jobs:
           VIDEO_LANG: hinglish    # hinglish, hi (Hindi) or en (English)
           TTS_VOICE: hi-IN-MadhurNeural   # edge-tts fallback voice (or hi-IN-SwaraNeural)
           ELEVENLABS_MODEL: eleven_flash_v2_5   # 0.5 credits/char (or eleven_multilingual_v2)
-          VIDEO_STYLE: modern     # modern (dark glass), chalkboard, sketch, editorial, or full
+          VIDEO_STYLE: editorial  # editorial, modern, chalkboard, sketch, or full
           MEDIA_MODE: photos      # photos (real stock/landmark photos + Ken Burns), hybrid, or videos
           TTS_RATE: "+8%"         # natural, energetic Hindi pacing
           USE_GEMINI: "false"     # set "true" to generate scripts with Gemini immediately
