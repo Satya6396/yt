@@ -358,11 +358,12 @@ def _to_devanagari_scenes(texts):
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
     }
     candidates = [
-        "gemini-2.5-flash",
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-flash-latest",
         "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-3-flash-preview",
-        "gemini-3.1-flash-lite-preview",
+        "gemini-2.5-flash",
     ]
     tried, discovered, i = set(), False, 0
     while i < len(candidates):

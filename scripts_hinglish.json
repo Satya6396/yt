@@ -1,445 +1,446 @@
 [
  {
-  "title": "Padhai Mein Focus Badhane Ka Aasaan Tareeka: Pomodoro",
-  "description": "Bina thake padhne ka ek aasaan tareeka.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Venus Par Ek Din Ek Saal Se Bada Kyun Hai?",
+  "hook": "1 Din > 1 Poora Saal!",
+  "description": "Shukra grah yani Venus ke ajeeb aur hairaan karne wale space facts.",
+  "category": "28",
+  "tags": ["facts", "space facts", "information", "hinglish", "shorts"],
+  "hashtags": "#shorts #facts #space #information #hinglish",
+  "takeaways": ["243 Din Ka Ek Din", "Ulta Ghoomta Planet", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Padhte time dhyan nahi lagta? Lakhon students yehi aasaan tareeka use karte hain.",
-    "q": "student studying at desk"
+    "text": "Kya aap maanoge ki ek planet par ek din uske poore ek saal se bhi lamba hota hai?",
+    "q": "venus planet space",
+    "stat": "1 DAY > 1 YEAR"
    },
    {
-    "text": "Ise kehte hain Pomodoro technique. Pachees minute ka timer lagao aur sirf ek kaam par dhyan do.",
-    "q": "timer clock close up"
+    "text": "Hamara padosi planet Venus apni axis par bahut dheere ghoomta hai, kareeb 243 Earth days mein ek chakkar.",
+    "q": "solar system planets",
+    "stat": "243 DAYS ROTATION"
    },
    {
-    "text": "Na phone, na koi aur tab, na koi distraction. Bas aap aur aapka kaam, jab tak timer na baje.",
-    "q": "person putting phone away"
+    "text": "Jabki Sooraj ka ek poora chakkar yani uska ek saal sirf 225 Earth days mein hi khatam ho jaata hai.",
+    "q": "sun space orbit",
+    "stat": "225 DAYS ORBIT"
    },
    {
-    "text": "Phir paanch minute ka break lo. Thoda stretch karo, paani piyo aur screen se nazar hatao.",
-    "q": "woman stretching at desk"
+    "text": "Itna hi nahi, Venus baaki planets se ulta ghoomta hai, isliye wahan Sooraj west mein ugta hai.",
+    "q": "sunset desert sky"
    },
    {
-    "text": "Chaar round ke baad pandrah se tees minute ka lamba break lo.",
-    "q": "relaxing coffee break"
+    "text": "Aur uske ghane carbon dioxide clouds ki wajah se woh solar system ka sabse garam planet bhi hai.",
+    "q": "glowing hot planet",
+    "stat": "465C HOTTEST"
    },
    {
-    "text": "Lambe thake hue ghanton se behtar hai chhota lekin poora focus. Aaj ek round try karo aur aise aur tips ke liye follow karo.",
-    "q": "laptop notebook study"
+    "text": "Space ke aise hi dilchasp facts aur information ke liye abhi channel ko follow zaroor karo!",
+    "q": "milky way night sky"
    }
   ]
  },
  {
-  "title": "Notes Baar Baar Padhna Band Karo, Ye Karo",
-  "description": "Active recall se yaad karna aasaan hota hai.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Octopus Ke Paas 3 Dil Aur Neela Khoon Kyun?",
+  "hook": "3 Dil, 9 Dimaag, Neela Khoon!",
+  "description": "Samundar ke sabse ajeeb aur smart jeev octopus ke kamaal science facts.",
+  "category": "27",
+  "tags": ["facts", "ocean facts", "information", "hinglish", "shorts"],
+  "hashtags": "#shorts #facts #ocean #science #information",
+  "takeaways": ["3 Dil Ka System", "9 Alag Dimaag", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Notes baar baar dobara padhna kaam jaisa lagta hai, lekin padhne ka yeh sabse kamzor tareeka hai.",
-    "q": "student reading book"
+    "text": "Samundar mein ek aisa jeev rehta hai jiske paas ek nahi poore 3 dil aur 9 dimaag hote hain!",
+    "q": "octopus underwater",
+    "stat": "3 HEARTS"
    },
    {
-    "text": "Behtar tareeka hai active recall. Kitaab band karo aur jo yaad hai woh likhne ki koshish karo.",
-    "q": "writing in notebook close up"
+    "text": "Octopus ke 2 dil gills ko khoon bhejte hain aur teesra dil poore shareer mein blood pump karta hai.",
+    "q": "octopus swimming ocean",
+    "stat": "9 BRAINS"
    },
    {
-    "text": "Yaad karne mein mehnat lagna hi asli baat hai. Isi mehnat se yaaddaasht mazboot hoti hai.",
-    "q": "thinking student"
+    "text": "Hairaani ki baat yeh hai ki jab octopus tairta hai toh uska main dil thodi der ke liye ruk jaata hai.",
+    "q": "deep sea coral reef"
    },
    {
-    "text": "Phir notes dekho, jo chhoot gaya use theek karo aur dobara khud ko test karo.",
-    "q": "highlighter notes"
+    "text": "Inka khoon laal nahi balki neela hota hai kyunki usme iron ki jagah copper based protein hota hai.",
+    "q": "blue ocean macro"
    },
    {
-    "text": "Flashcards aur practice questions roz aisa karne ke aasaan tareeke hain.",
-    "q": "flashcards"
+    "text": "Har haath mein apna mini brain hota hai, isliye woh bina dekhe bhi cheezein khol aur pakad sakte hain.",
+    "q": "octopus tentacles"
    },
    {
-    "text": "Zyada test karo, kam dobara padho. Agle exam mein try karo aur aise tips ke liye follow karo.",
-    "q": "exam classroom"
+    "text": "Nature ki aisi hi anokhi information ke liye video like aur follow zaroor karo!",
+    "q": "ocean surface sunlight"
    }
   ]
  },
  {
-  "title": "Ratne Ke Baad Sab Kyun Bhool Jaate Hain?",
-  "description": "Spaced repetition se lambe time tak yaad rakho.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Asli Shahad Hazaaron Saal Tak Kharab Kyun Nahi Hota?",
+  "hook": "3000 Saal Purana Shahad!",
+  "description": "Honey yani shahad kabhi expire kyun nahi hota? Iske peeche ka science jaano.",
+  "category": "27",
+  "tags": ["facts", "science facts", "information", "hinglish", "shorts"],
+  "hashtags": "#shorts #facts #science #information #hinglish",
+  "takeaways": ["Zero Moisture Science", "Acidic Natural Shield", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Padha hua itni jaldi kyun bhool jaate hain? Kyunki hum sab kuch ek raat mein ratt lete hain.",
-    "q": "tired student night"
+    "text": "Egypt ke 3000 saal purane tombs mein mila shahad aaj bhi khane layak bilkul theek tha!",
+    "q": "egypt pyramids desert",
+    "stat": "3000 YEARS"
    },
    {
-    "text": "Spaced repetition iska hal hai. Ek hi topic ko ek din baad, phir teen din baad, phir ek hafte baad dohrao.",
-    "q": "calendar planner"
+    "text": "Asli shahad kabhi kharab nahi hota kyunki usme paani ki matra bahut hi zyada kam hoti hai.",
+    "q": "honey jar golden"
    },
    {
-    "text": "Har revision aapke dimaag ko batata hai ki yeh jaankari zaroori hai, isliye woh zyada time tak yaad rehti hai.",
-    "q": "brain neurons"
+    "text": "Bina paani ke koi bhi bacteria ya fungus shahad ke andar zinda hi nahi reh paata.",
+    "q": "beehive honeybees"
    },
    {
-    "text": "Anki jaise apps aapke liye revision ka schedule bana sakte hain, ya aap simple calendar bhi use kar sakte ho.",
-    "q": "smartphone app study"
+    "text": "Saath hi shahad naturally acidic hota hai aur madhumakkhi ke enzymes hydrogen peroxide banate hain.",
+    "q": "pouring golden honey"
    },
    {
-    "text": "Hafte bhar mein faila hua das minute ka revision, teen ghante ki ratai se behtar hai.",
-    "q": "student walking campus"
+    "text": "Agar shahad jam kar crystal ban jaaye toh bas halka garam paani rakhne se phir pighal jaata hai.",
+    "q": "honey spoon closeup"
    },
    {
-    "text": "Aaj hi apna revision plan karo. Aise aur tips ke liye follow karo.",
-    "q": "planner pen desk"
+    "text": "Bas dhyaan rahe dibba airtight ho. Aisi daily science information ke liye follow karo!",
+    "q": "glass jar kitchen"
    }
   ]
  },
  {
-  "title": "Pata Kaise Chale Ki Aapko Sach Mein Samajh Aaya?",
-  "description": "Feynman trick se apni samajh jaanchiye.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Eiffel Tower Garmiyon Mein Lamba Kyun Ho Jaata Hai?",
+  "hook": "Garmi Mein 15cm Lamba!",
+  "description": "Paris ka Eiffel Tower har saal garmiyon mein apni height kaise badha leta hai?",
+  "category": "27",
+  "tags": ["facts", "physics", "information", "hinglish", "shorts"],
+  "hashtags": "#shorts #facts #science #eiffeltower #information",
+  "takeaways": ["Thermal Expansion Physics", "15cm Tak Height Growth", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Yeh trick batati hai ki aapko koi cheez sach mein samajh aayi hai ya nahi.",
-    "q": "lightbulb idea"
+    "text": "Kya aap jaante ho Paris ka Eiffel Tower har saal garmiyon mein thoda lamba ho jaata hai?",
+    "q": "eiffel tower paris",
+    "stat": "+15 CM TALLER"
    },
    {
-    "text": "Koi topic chuno aur use aasaan shabdon mein aise samjhao jaise das saal ke bachche ko padha rahe ho.",
-    "q": "teacher explaining whiteboard"
+    "text": "Tez garmi mein lohe ki yeh poori imaarat lagbhag 15 centimeter tak oonchi ho sakti hai.",
+    "q": "eiffel tower closeup iron"
    },
    {
-    "text": "Jahan aap atak jao ya mushkil shabd bolne lago, wahin aapko abhi samajh nahi aaya hai.",
-    "q": "confused student"
+    "text": "Ise science mein thermal expansion kehte hain, jab garmi se metal ke molecules failte hain.",
+    "q": "paris sunny summer"
    },
    {
-    "text": "Apne notes par wapas jao, woh hissa seekho aur is baar aur aasaan tareeke se dobara samjhao.",
-    "q": "student notes library"
+    "text": "Sirf lamba hi nahi, jis taraf dhoop zyada padti hai tower usse thoda jhuk bhi jaata hai.",
+    "q": "eiffel tower sunset"
    },
    {
-    "text": "Agar aap use aasaani se samjha sakte ho, toh aapko woh sach mein aata hai.",
-    "q": "student presenting"
+    "text": "Aur jaise hi thand aati hai, lohe ka wahi structure sikud kar wapas apni purani height par aa jaata hai.",
+    "q": "paris winter sky"
    },
    {
-    "text": "Aaj apne sabse mushkil topic par yeh try karo aur follow karo.",
-    "q": "studying desk lamp"
+    "text": "Yahi physics train tracks mein gap chhodne ke peeche bhi hai. Aise facts ke liye follow karo!",
+    "q": "train railway track"
    }
   ]
  },
  {
-  "title": "Exam Se Pehle Raat Bhar Jaagna Kyun Ulta Padta Hai",
-  "description": "Neend bhi padhai ka hissa hai.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Internet Samundar Ke Neeche Kaise Chalta Hai?",
+  "hook": "99% Data Samundar Ke Neeche!",
+  "description": "Aapka YouTube aur WhatsApp data satellites se nahi balki ocean cables se aata hai.",
+  "category": "28",
+  "tags": ["facts", "technology", "information", "hinglish", "shorts"],
+  "hashtags": "#shorts #facts #tech #information #hinglish",
+  "takeaways": ["99% Subsea Fiber Cables", "Satellites Sirf 1% Backup", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Exam se pehle poori raat jaagkar padh rahe ho? Isse faayde se zyada nuksaan ho sakta hai.",
-    "q": "tired student yawning"
+    "text": "Log sochte hain internet space ke satellites se aata hai, par asliyat bilkul alag hai!",
+    "q": "satellite space earth",
+    "stat": "99% UNDERSEA"
    },
    {
-    "text": "Neend ke dauran aapka dimaag din bhar seekhi hui cheezon ko sambhal kar rakhta hai.",
-    "q": "person sleeping bed"
+    "text": "Duniya ka lagbhag 99 percent international internet samundar ki gehraiyon mein bichi cables se chalta hai.",
+    "q": "deep blue ocean water"
    },
    {
-    "text": "Neend poori na ho toh dhyan lagana, cheezein yaad rakhna aur shaant rehna mushkil ho jaata hai.",
-    "q": "alarm clock morning"
+    "text": "Deshon ko jodne ke liye lakhon kilometer lambi fiber optic cables ocean floor par bichayi gayi hain.",
+    "q": "fiber optic light cables",
+    "stat": "FIBER OPTICS"
    },
    {
-    "text": "Sone ka time fix rakho, aur sone se ek ghanta pehle screen se door raho.",
-    "q": "phone bedside night"
+    "text": "In cables ke andar baal jitne patle glass fibres mein light pulses se data travel karta hai.",
+    "q": "glowing data network"
    },
    {
-    "text": "Padhai jaldi khatam karo aur achhi neend lo. Aapka dimaag exam mein aapko thank you bolega.",
-    "q": "sunrise window morning"
+    "text": "Sharks aur ship anchors se bachane ke liye in par steel aur moti plastic ki layers hoti hain.",
+    "q": "cargo ship ocean"
    },
    {
-    "text": "Achhi neend bhi ek study tip hai. Aise aur tips ke liye follow karo.",
-    "q": "cozy bedroom"
+    "text": "Har video jo aap dekhte ho woh samundar paar karke aata hai! Aisi tech info ke liye follow karo!",
+    "q": "smartphone watching video"
    }
   ]
  },
  {
-  "title": "Aapka Phone Aapka Focus Kha Raha Hai",
-  "description": "Padhai mein phone ki rukawat rokne ka aasaan niyam.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Mariana Trench: Duniya Ki Sabse Gehri Jagah",
+  "hook": "Mount Everest Bhi Doob Jaaye!",
+  "description": "Samundar ki itni gehri khaai jahan suraj ki roshni kabhi nahi pahunchti.",
+  "category": "27",
+  "tags": ["facts", "geography", "ocean", "information", "shorts"],
+  "hashtags": "#shorts #facts #ocean #geography #information",
+  "takeaways": ["11,000m Gehri Khaai", "Everest Se Bhi Gehri", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Aapka phone aapke focus ka sabse bada dushman hai.",
-    "q": "scrolling phone"
+    "text": "Agar Mount Everest ko utha kar is jagah daal dein, toh bhi woh poori tarah paani mein doob jaayega!",
+    "q": "mount everest peak",
+    "stat": "11,000 METERS"
    },
    {
-    "text": "Table par aayi ek chhoti si buzz bhi aapka dhyan kaam se hata sakti hai.",
-    "q": "phone notification table"
+    "text": "Pacific Ocean mein sthit Mariana Trench duniya ki sabse gehri samundari jagah hai.",
+    "q": "pacific ocean aerial"
    },
    {
-    "text": "Padhte time phone doosre kamre mein rakh do, ya kam se kam do not disturb on kar do.",
-    "q": "person leaving phone"
+    "text": "Iska sabse gehra hissa Challenger Deep lagbhag 11 kilometer neeche tak jaata hai.",
+    "q": "deep ocean dark"
    },
    {
-    "text": "Phone ko har waqt ki rukawat banane ki jagah, padhai poori hone ke baad inaam ki tarah use karo.",
-    "q": "happy student break"
+    "text": "Yahan suraj ki roshni bilkul nahi pahunchti aur paani ka pressure zameen se 1,000 guna zyada hota hai.",
+    "q": "submarine underwater",
+    "stat": "1000X PRESSURE"
    },
    {
-    "text": "Aap jaldi kaam khatam karoge aur kam thakoge.",
-    "q": "focused student laptop"
+    "text": "Itne khatarnak pressure mein bhi yahan ajeeb glowing fishes aur sukshma jeev zinda rehte hain.",
+    "q": "bioluminescent sea creature"
    },
    {
-    "text": "Aaj ek ghanta bina phone ke padh kar dekho, aur aise tips ke liye follow karo.",
-    "q": "quiet library study"
+    "text": "Humne chaand par zyada log bheje hain bajay samundar ki is gehraai ke. Aur facts ke liye follow karo!",
+    "q": "moon space night"
    }
   ]
  },
  {
-  "title": "Kal Ka Plan Aaj Raat Banao",
-  "description": "Do minute ki aadat jo subah aasaan bana deti hai.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Sahara Desert Kabhi Hara-Bhara Jangal Tha!",
+  "hook": "Registan Mein Nadiyaan Aur Jheel?",
+  "description": "Duniya ke sabse bade garam registan Sahara ka chaukane wala itihaas.",
+  "category": "27",
+  "tags": ["facts", "history", "geography", "information", "shorts"],
+  "hashtags": "#shorts #facts #history #sahara #information",
+  "takeaways": ["6000 Saal Pehle Green", "20,000 Saal Cycle", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Subah aasaan banana chahte ho? Apne din ka plan ek raat pehle hi bana lo.",
-    "q": "writing planner night"
+    "text": "Aaj jahan sirf ret dikhti hai, wahan kabhi hari-bhari jheel aur magarmachh rehte the!",
+    "q": "sahara desert dunes",
+    "stat": "GREEN SAHARA"
    },
    {
-    "text": "Kal ke teen sabse zaroori kaam likh lo.",
-    "q": "to do list notebook"
+    "text": "Lagbhag 6 se 10 hazaar saal pehle Sahara Desert ek hara-bhara savanna maidan hua karta tha.",
+    "q": "green savanna lake"
    },
    {
-    "text": "Subah uthkar yeh sochne mein time nahi jaayega ki aaj kya karna hai.",
-    "q": "morning routine"
+    "text": "Wahan ki purani chattanon par bani paintings mein giraffes, hathi aur tairte hue insaan dikhte hain.",
+    "q": "ancient rock art cave"
    },
    {
-    "text": "Apna bag, notes aur paani ki bottle pehle se ready rakho taaki turant shuru kar sako.",
-    "q": "packing backpack"
+    "text": "Dharti ke tilt aur orbit mein halka badlaav aane se monsoon baarish Sahara se door khisak gayi.",
+    "q": "earth orbit space"
    },
    {
-    "text": "Shuruaat sabse mushkil hoti hai, aur plan use aasaan bana deta hai.",
-    "q": "walking to school morning"
+    "text": "Scientists ke mutabik har 20 hazaar saal ke cycle mein Sahara phir se hara aur phir sukha hota hai.",
+    "q": "desert oasis palms",
+    "stat": "20,000 YR CYCLE"
    },
    {
-    "text": "Aaj raat do minute nikaal kar kal ka plan banao. Follow karo.",
-    "q": "desk lamp night"
+    "text": "Dharti ka itihaas kisi movie se kam nahi! Aisi amazing information ke liye follow karo!",
+    "q": "planet earth view"
    }
   ]
  },
  {
-  "title": "Taalmatol Chhodne Ka Aasaan Niyam",
-  "description": "Sabse mushkil kaam pehle karo.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Sharks Trees Aur Saturn Rings Se Bhi Purani Hain!",
+  "hook": "40 Crore Saal Purani Sharks!",
+  "description": "Dharti par pedon aur Shani grah ke rings se pehle kaun maujood tha? Jaano fact.",
+  "category": "27",
+  "tags": ["facts", "history", "science", "information", "shorts"],
+  "hashtags": "#shorts #facts #nature #science #information",
+  "takeaways": ["400M+ Saal Purani Sharks", "Trees 350M Saal Purane", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Kya aap sabse mushkil kaam ko baar baar taalte rehte ho? Yeh aasaan niyam try karo.",
-    "q": "procrastination desk"
+    "text": "Kya aap jaante ho sharks dharti par pedon aur Saturn ke rings se bhi zyada purani hain?",
+    "q": "shark swimming ocean",
+    "stat": "400M+ YEARS"
    },
    {
-    "text": "Sabse mushkil ya sabse zaroori kaam sabse pehle karo, jab aapki energy sabse zyada hoti hai.",
-    "q": "morning coffee working"
+    "text": "Sharks ke purane fossils lagbhag 40 crore saal se bhi zyada purane paaye gaye hain.",
+    "q": "shark underwater blue"
    },
    {
-    "text": "Ise kehte hain eat the frog. Yeh kaam nipat jaaye toh baaki sab aasaan lagne lagta hai.",
-    "q": "relieved smiling laptop"
+    "text": "Jabki dharti par pehle bade ped lagbhag 35 crore saal pehle aane shuru hue the.",
+    "q": "ancient forest tall trees",
+    "stat": "TREES: 350M"
    },
    {
-    "text": "Shuru karne se pehle messages ya social media mat dekho.",
-    "q": "typing keyboard close up"
+    "text": "Aur sabse hairaan karne wali baat: Shani grah ke rings bhi sirf 10 crore saal ke aaspaas ke maane jaate hain.",
+    "q": "saturn planet rings"
    },
    {
-    "text": "Mushkil kaam par sirf tees minute ka poora focus bhi badi jeet hai.",
-    "q": "clock time lapse"
+    "text": "Sharks ne 5 bade mass extinction dekhe hain aur dinosaurs ke aane aur jaane dono se bach niklin.",
+    "q": "dinosaur fossil museum"
    },
    {
-    "text": "Toh aaj aapka frog kya hai? Aise aur tips ke liye follow karo.",
-    "q": "sunrise city"
+    "text": "Inki haddiyan nahi balki halka cartilage hota hai jo inhe zinda rehne mein madad karta hai. Follow karo!",
+    "q": "coral ocean shark"
    }
   ]
  },
  {
-  "title": "Padhai Mein Atak Gaye? Paanch Minute Ye Karo",
-  "description": "Chhoti walk se dimaag reset karo.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Aapka Dimaag Ek Bulb Jala Sakta Hai!",
+  "hook": "20% Energy Sirf Brain!",
+  "description": "Human brain kitni bijli aur oxygen kharch karta hai? Jaano chaukane wale body facts.",
+  "category": "27",
+  "tags": ["facts", "human body", "science", "information", "shorts"],
+  "hashtags": "#shorts #facts #brain #science #information",
+  "takeaways": ["2% Wazan, 20% Energy", "20 Watt Bijli Power", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Padhai mein atak gaye ho? Bas page ko ghoorte mat raho.",
-    "q": "frustrated student"
+    "text": "Aapka dimaag aapke shareer ka sirf 2 percent wazan rakhta hai, par 20 percent energy kharch karta hai!",
+    "q": "human brain neurons",
+    "stat": "20% ENERGY"
    },
    {
-    "text": "Utho aur paanch minute ke liye chhoti si walk par jao.",
-    "q": "walking in park"
+    "text": "Jaagte waqt hamara brain lagbhag 15 se 25 watt ki bijli generate karta hai — ek LED bulb jitni.",
+    "q": "light bulb glowing"
    },
    {
-    "text": "Sharir ko hilane aur taazi hawa lene se dimaag reset hota hai aur aap saaf soch paate ho.",
-    "q": "fresh air nature walk"
+    "text": "Isme lagbhag 86 billion neurons hote hain jo har second lakhon electrical signals bhejte hain.",
+    "q": "neural network light",
+    "stat": "86 BILLION"
    },
    {
-    "text": "Phone saath mat le jao, taaki dimaag ko sach mein aaram mile.",
-    "q": "walking among trees"
+    "text": "Brain mein khud koi pain receptor nahi hota, isliye brain Khud apna dard mehsoos nahi kar sakta.",
+    "q": "medical neurology scan"
    },
    {
-    "text": "Phir wapas aao aur saaf dimaag se dobara shuru karo.",
-    "q": "student back at desk"
+    "text": "Aur sote waqt dimaag band nahi hota, balki din bhar ki memories ko safai se store karta hai.",
+    "q": "peaceful sleeping person"
    },
    {
-    "text": "Ek chhota break aapke ghante bacha sakta hai. Follow karo.",
-    "q": "clock close up"
+    "text": "Hamara shareer duniya ki sabse smart machine hai! Aisi hi science information ke liye follow karo!",
+    "q": "person thinking portrait"
    }
   ]
  },
  {
-  "title": "Khaali Pet Padhai Mat Karo",
-  "description": "Khane aur paani ki chhoti aadatein, behtar focus.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Ek Chammach Neutron Star Ka Wazan Kitna Hoga?",
+  "hook": "1 Chammach = Crore Ton!",
+  "description": "Brahmand ke sabse bhaari objects neutron stars ke baare mein amazing astrophysics facts.",
+  "category": "28",
+  "tags": ["facts", "space", "physics", "information", "shorts"],
+  "hashtags": "#shorts #facts #space #astrophysics #information",
+  "takeaways": ["1 Chammach = Arabon Ton", "Bade Taare Ka Center", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Aapke dimaag ko bhi fuel chahiye, isliye khaali pet padhai mat karo.",
-    "q": "healthy breakfast"
+    "text": "Socho ek chhota chammach bhar cheez ka wazan poore Mount Everest se bhi zyada ho toh?",
+    "q": "metal spoon closeup",
+    "stat": "BILLION TONS"
    },
    {
-    "text": "Regular paani piyo, kyunki paani ki kami se dhyan lagana mushkil ho sakta hai.",
-    "q": "drinking water glass"
+    "text": "Space mein neutron stars itne dense hote hain ki unka sirf ek teaspoon matter arabon ton ka hota hai.",
+    "q": "neutron star space"
    },
    {
-    "text": "Chips ki jagah fal ya mewe jaise simple snacks apni table ke paas rakho.",
-    "q": "fruit nuts snack"
+    "text": "Jab ek bahut bada taara supernova mein fat-ta hai, toh uska center dab kar neutron star banta hai.",
+    "q": "supernova explosion space"
    },
    {
-    "text": "Time par khana khao taaki din bhar aapki energy bani rahe.",
-    "q": "family meal table"
+    "text": "Unka poora mass sirf ek shehar ke size yani lagbhag 20 kilometer wide sphere mein simat jaata hai.",
+    "q": "city aerial night",
+    "stat": "20 KM WIDE"
    },
    {
-    "text": "Aisi chhoti aadatein lambi padhai ko aasaan bana deti hain.",
-    "q": "student studying snack"
+    "text": "Kuch neutron stars ek second mein saikdon baar ghoomte hain aur radio beams chhodte hain.",
+    "q": "pulsar space beam"
    },
    {
-    "text": "Abhi ek glass paani piyo, aur follow karo.",
-    "q": "pouring water glass"
+    "text": "Universe ke aise hi mind-blowing space facts ke liye channel ko abhi follow karo!",
+    "q": "deep space stars"
    }
   ]
  },
  {
-  "title": "Multitasking Aapko Slow Kar Rahi Hai",
-  "description": "Ek time par ek kaam kyun behtar hai.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Bijli Sooraj Se 5 Guna Zyada Garam Hoti Hai!",
+  "hook": "30,000°C Ki Aasmani Bijli!",
+  "description": "Aasman mein chamakne wali lightning ke peeche ka hairaan karne wala science.",
+  "category": "27",
+  "tags": ["facts", "weather", "science", "information", "shorts"],
+  "hashtags": "#shorts #facts #lightning #science #information",
+  "takeaways": ["5x Hotter Than Sun", "Har Second 100 Strikes", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Kya aapko lagta hai ki aap multitasking mein maahir ho? Aapka dimaag kuch aur kehta hai.",
-    "q": "multitasking laptop phone"
+    "text": "Baarish mein chamakne wali bijli Sooraj ki satah se lagbhag 5 guna zyada garam hoti hai!",
+    "q": "lightning storm sky",
+    "stat": "30,000C HEAT"
    },
    {
-    "text": "Ek kaam se doosre par jaane se aap slow hote ho aur galtiyan zyada hoti hain.",
-    "q": "messy busy desk"
+    "text": "Ek lightning bolt aaspaas ki hawa ko lagbhag 30,000 degree Celsius tak garam kar deti hai.",
+    "q": "thunderstorm dark clouds"
    },
    {
-    "text": "Ek kaam chuno, baaki sab band karo aur use poora hone tak karte raho.",
-    "q": "clean desk laptop"
+    "text": "Jabki hamare Sooraj ki outer surface ka temperature kareeb 5,500 degree Celsius hota hai.",
+    "q": "sun surface space",
+    "stat": "SUN: 5,500C"
    },
    {
-    "text": "Beech mein aane wale khayaal ek notebook mein likh lo aur phir kaam par laut aao.",
-    "q": "writing notes pen"
+    "text": "Itni tez garmi se hawa achanak blast ki tarah failti hai, jiski aawaz humein garaj ke roop mein sunai deti hai.",
+    "q": "rainy clouds storm"
    },
    {
-    "text": "Ek time par ek kaam slow lagta hai, lekin jaldi poora hota hai.",
-    "q": "calm focused work"
+    "text": "Poori dharti par har ek second mein lagbhag 100 baar bijli girti hai — roz 80 lakh se zyada baar.",
+    "q": "earth storm clouds",
+    "stat": "100 PER SEC"
    },
    {
-    "text": "Aaj ek session mein single tasking try karo aur follow karo.",
-    "q": "student studying focus"
+    "text": "Agli baar garaj suno toh distance calculate karo! Aisi real-world info ke liye follow karo!",
+    "q": "city rain storm"
    }
   ]
  },
  {
-  "title": "Padhai Shuru Karne Ka Do Minute Ka Niyam",
-  "description": "Shuru nahi ho pa raha? Yeh trick try karo.",
-  "tags": [
-   "study tips",
-   "padhai",
-   "students",
-   "hinglish",
-   "shorts"
-  ],
+  "title": "Strawberry Ek Berry Nahi Hai, Par Kela Hai!",
+  "hook": "Banana Berry Hai, Strawberry Nahi!",
+  "description": "Science aur botany ke hisaab se fruits ke sabse ajeeb aur chaukane wale facts.",
+  "category": "27",
+  "tags": ["facts", "food facts", "science", "information", "shorts"],
+  "hashtags": "#shorts #facts #food #science #information",
+  "takeaways": ["Banana = True Berry", "Watermelon Bhi Berry", "Follow For More Facts"],
   "scenes": [
    {
-    "text": "Padhai shuru karne ka mann nahi karta? Do minute wala niyam try karo.",
-    "q": "student procrastinating bed"
+    "text": "Science ke hisaab se strawberry koi berry nahi hai, par kela aur tarbooz asli berries hain!",
+    "q": "strawberries bananas fruit",
+    "stat": "BOTANY SHOCK"
    },
    {
-    "text": "Khud se kaho ki sirf do minute padhna hai, usse zyada nahi.",
-    "q": "stopwatch hand"
+    "text": "Botany mein berry sirf us phal ko kehte hain jo ek hi flower ki single ovary se banta hai.",
+    "q": "yellow flower bloom"
    },
    {
-    "text": "Kitaab kholo, ek page padho ya ek sawaal hal karo.",
-    "q": "open book pages"
+    "text": "Is rule ke hisaab se kela, angoor, tamatar aur tarbooz sabhi asli berries ki category mein aate hain.",
+    "q": "watermelon slices fresh",
+    "stat": "WATERMELON = BERRY"
    },
    {
-    "text": "Shuru karna sabse mushkil hota hai. Ek baar shuru ho jaaye toh aage badhna aasaan ho jaata hai.",
-    "q": "person typing laptop"
+    "text": "Jabki strawberry aur raspberry ke beej unke bahari hisse par hote hain aur woh alag category ke hain.",
+    "q": "fresh strawberry macro"
    },
    {
-    "text": "Aur agar do minute baad ruk bhi gaye, tab bhi aapne kuch na karne se zyada kiya.",
-    "q": "checklist tick"
+    "text": "Yahan tak ki ek strawberry ke upar lagbhag 200 chhote beej bahar se chipke hote hain.",
+    "q": "ripe red strawberry"
    },
    {
-    "text": "Abhi apne do minute shuru karo, aur aise tips ke liye follow karo.",
-    "q": "student desk morning light"
+    "text": "Kitchen ke aise hi surprising science facts jaanne ke liye follow button zaroor dabao!",
+    "q": "fresh fruits market"
    }
   ]
  }

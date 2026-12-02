@@ -20,21 +20,34 @@ LANG = (os.environ.get("VIDEO_LANG") or "en").lower()   # "en", "hi" or "hinglis
 SCRIPTS_FILE = (os.environ.get("SCRIPTS_FILE")
                 or {"hi": "scripts_hi.json", "hinglish": "scripts_hinglish.json"}.get(LANG, "scripts.json"))
 USE_GEMINI = (os.environ.get("USE_GEMINI") or "").strip().lower() in ("1", "true", "yes")
-NICHE = os.environ.get("NICHE") or "study tips and productivity tips for students"
+NICHE = os.environ.get("NICHE") or "amazing facts, general knowledge, and surprising real-world information"
 PRIVACY = "public"  # "public", "unlisted" or "private"
 GEMINI_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-2.0-flash",
 ]
 
 
-def load_state():
+def load_state(path="state.json"):
     s = {}
-    if os.path.exists("state.json"):
-        with open("state.json", encoding="utf-8") as f:
-            s = json.load(f)
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            raw = f.read().strip()
+        if raw:
+            try:
+                s = json.loads(raw)
+            except json.JSONDecodeError as err:
+                cleaned = re.sub(r",\s*([\]}])", r"\1", raw)
+                try:
+                    s = json.loads(cleaned)
+                    print(f"Recovered {path} after fixing trailing comma.")
+                except json.JSONDecodeError:
+                    print(f"Invalid JSON in {path}:\n{raw}")
+                    raise err
     s.setdefault("script_index", 0)
     s.setdefault("count", 0)
     s.setdefault("recent", [])
@@ -70,7 +83,8 @@ def _discover_gemini_models(key):
         for m in data.get("models", []):
             if "generateContent" in m.get("supportedGenerationMethods", []):
                 name = m.get("name", "").removeprefix("models/")
-                if "flash" in name and "image" not in name and "tts" not in name and "audio" not in name:
+                low = name.lower()
+                if "flash" in low and not any(x in low for x in ("image", "tts", "audio", "live", "embedding")):
                     models.append(name)
         return models
     except Exception as e:
@@ -123,17 +137,19 @@ def gemini_script(recent):
         f"Write a script for a punchy 32-38 second YouTube Short about {NICHE}. "
         f"Write the title, hook, description, takeaways and narration in {language}, "
         "but keep the footage search query \"q\" and numeric \"stat\" badge in English. "
-        "Give practical, well-established facts or advice only; no made-up statistics. "
+        "Share accurate, fascinating, well-verified real-world facts and information only; never invent fake statistics. "
         "Reply as JSON: {"
         "\"title\": \"max 60 chars\", "
         "\"hook\": \"punchy 2-4 word on-screen hook\", "
         "\"description\": \"1-2 sentences\", "
-        "\"takeaways\": [\"short 2-4 word bullet\", \"short 2-4 word bullet\", \"Follow for more\"], "
+        "\"tags\": [\"facts\", \"information\", \"knowledge\", \"shorts\"], "
+        "\"hashtags\": \"#shorts #facts #information\", "
+        "\"takeaways\": [\"short 2-4 word bullet\", \"short 2-4 word bullet\", \"Follow for more facts\"], "
         "\"scenes\": [{\"text\": \"10-13 crisp words of narration\", "
         "\"q\": \"2-4 word visual stock footage search query\", "
         "\"stat\": \"optional 2-3 word key number/fact badge or empty string\"}]} "
         "with exactly 6 scenes: scene 1 must be a scroll-stopping curiosity hook (under 13 words), "
-        "scenes 2-5 deliver fast high-value points, and scene 6 ends with a quick recap and call to follow. "
+        "scenes 2-5 deliver fast mind-blowing facts or context, and scene 6 ends with a memorable closing insight and call to follow. "
         f"Do not repeat these titles: {recent}."
     )
     schema = {
@@ -142,6 +158,8 @@ def gemini_script(recent):
             "title": {"type": "STRING"},
             "hook": {"type": "STRING"},
             "description": {"type": "STRING"},
+            "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "hashtags": {"type": "STRING"},
             "takeaways": {"type": "ARRAY", "items": {"type": "STRING"}},
             "scenes": {
                 "type": "ARRAY",
@@ -391,7 +409,7 @@ def main():
     title = f"{script['title']} #Shorts"[:100]
     credit_line = (f"Stock footage: {provider_name()}"
                    + (f" - {', '.join(credits)}" if credits else ""))
-    hashtags = script.get("hashtags") or ("#shorts #studytips" + (" #hindi" if LANG in ("hi", "hinglish") else ""))
+    hashtags = script.get("hashtags") or ("#shorts #facts #information" + (" #hindi" if LANG in ("hi", "hinglish") else ""))
     description = f"{script.get('description', script['title'])}\n\n{credit_line}\n\n{hashtags}"
 
     yt = get_youtube()
@@ -399,7 +417,7 @@ def main():
         "snippet": {
             "title": title,
             "description": description[:4900],
-            "tags": script.get("tags", ["study tips", "productivity", "students", "shorts"]),
+            "tags": script.get("tags", ["facts", "information", "amazing facts", "knowledge", "shorts"]),
             "categoryId": str(script.get("category", "27")),  # 27 Education, 19 Travel, 2 Autos, 24 Entertainment
         },
         "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False},
