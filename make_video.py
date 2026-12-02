@@ -26,10 +26,13 @@ DEFAULT_VOICES = {
     "hinglish": "hi-IN-MadhurNeural",   # native Hindi male; or hi-IN-SwaraNeural (female)
 }
 VOICE = os.environ.get("TTS_VOICE") or DEFAULT_VOICES.get(LANG, "hi-IN-MadhurNeural")
+TTS_PROVIDER = (os.environ.get("TTS_PROVIDER") or "auto").strip().lower()  # "auto", "elevenlabs", "gemini", "edge", "gtts"
+GEMINI_TTS_VOICE = os.environ.get("GEMINI_TTS_VOICE") or ("Kore" if LANG == "hi" else "Puck")
 TTS_RATE = os.environ.get("TTS_RATE") or "+3%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL") or "eleven_multilingual_v2"
 ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"  # fallback premade voice if no Indian/generated voice exists
+ELEVENLABS_ALLOW_FOREIGN = (os.environ.get("ELEVENLABS_ALLOW_FOREIGN") or "").strip().lower() in ("1", "true", "yes")
 ELEVENLABS_PREFERRED_PREMADE = (
     "TX3LPaxmHKxFdv7VOQHJ",  # Liam
     "nPczCjzI2devNBz1zQrb",  # Brian
@@ -300,6 +303,33 @@ def _normalize_tts_line(text):
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _discover_gemini_models(key, tts=False):
+    """Query v1beta/models on GEMINI_API_KEY so 404 model aliases never stall conversion or TTS."""
+    try:
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": key},
+        )
+        with http_open(req, timeout=30, tries=2) as r:
+            data = json.load(r)
+        models = []
+        for m in data.get("models", []):
+            if "generateContent" not in m.get("supportedGenerationMethods", []):
+                continue
+            name = (m.get("name") or "").removeprefix("models/")
+            low = name.lower()
+            if tts:
+                if "tts" in low:
+                    models.append(name)
+            else:
+                if "flash" in low and not any(x in low for x in ("image", "tts", "audio", "live", "embedding")):
+                    models.append(name)
+        return models
+    except Exception as e:
+        print(f"Could not list Gemini models: {e}")
+        return []
+
+
 def _to_devanagari_scenes(texts):
     """Convert Hinglish/mixed-digit lines into pure phonetic Devanagari for natural Indian TTS."""
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
@@ -327,7 +357,20 @@ def _to_devanagari_scenes(texts):
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
     }
-    for model in ("gemini-2.5-flash-lite", "gemini-2.5-flash"):
+    candidates = [
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
+    ]
+    tried, discovered, i = set(), False, 0
+    while i < len(candidates):
+        model = candidates[i]
+        i += 1
+        if model in tried:
+            continue
+        tried.add(model)
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             req = urllib.request.Request(
@@ -344,6 +387,14 @@ def _to_devanagari_scenes(texts):
             if isinstance(out, list) and len(out) == len(texts) and all(isinstance(x, str) and x.strip() for x in out):
                 print("TTS script normalized to phonetic Devanagari via", model)
                 return [_normalize_tts_line(x) for x in out]
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:200]
+            print(f"Devanagari TTS conversion skipped ({model}): HTTP {e.code} {body}")
+            if e.code == 404 and not discovered:
+                discovered = True
+                for m in _discover_gemini_models(key, tts=False):
+                    if m not in tried and m not in candidates:
+                        candidates.append(m)
         except Exception as e:
             print(f"Devanagari TTS conversion skipped ({model}): {e}")
     return [_normalize_tts_line(t) for t in texts]
@@ -441,6 +492,9 @@ def _design_indian_elevenlabs_voice(key):
         if vid:
             print(f"Created ElevenLabs custom Indian voice: Desi Hindi Narrator ({vid})")
             return vid
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")[:250]
+        print(f"ElevenLabs Voice Design skipped: HTTP {e.code} {body}")
     except Exception as e:
         print(f"ElevenLabs Voice Design skipped: {e}")
     return None
@@ -490,6 +544,13 @@ def _discover_elevenlabs_voice(key, exclude=None):
         if designed and designed not in excluded:
             _EL_VOICE_CACHE = designed
             return _EL_VOICE_CACHE
+        if not ELEVENLABS_ALLOW_FOREIGN:
+            print(
+                "No Indian ElevenLabs voice available on this API key; skipping US/UK premade voices "
+                "to avoid foreign accent. (Tip: create an Indian voice on elevenlabs.io and put its ID in ELEVENLABS_VOICE_ID, "
+                "or enable Voice Generation permission on your ElevenLabs API key.)"
+            )
+            return None
 
     by_id = {v.get("voice_id"): v for v in pool if v.get("voice_id")}
     for pref_id in ELEVENLABS_PREFERRED_PREMADE:
@@ -514,7 +575,9 @@ def _elevenlabs_tts(text, out_mp3):
     elif env_voice and env_voice != ELEVENLABS_DEFAULT_VOICE:
         voice_id = env_voice
     elif LANG in ("hi", "hinglish"):
-        voice_id = _discover_elevenlabs_voice(key) or env_voice or ELEVENLABS_DEFAULT_VOICE
+        voice_id = _discover_elevenlabs_voice(key)
+        if not voice_id:
+            raise RuntimeError("No Indian ElevenLabs voice available (avoiding foreign premade accent)")
     else:
         voice_id = env_voice or ELEVENLABS_DEFAULT_VOICE
 
@@ -557,11 +620,14 @@ def _elevenlabs_tts(text, out_mp3):
             print(f"ElevenLabs HTTP {e.code} (voice={voice_id}, model={ELEVENLABS_MODEL}): {body}")
             if e.code in (402, 404):
                 tried_voices.add(voice_id)
-                alt = _discover_elevenlabs_voice(key, exclude=tried_voices) or ELEVENLABS_DEFAULT_VOICE
+                alt = _discover_elevenlabs_voice(key, exclude=tried_voices)
+                if not alt and (LANG not in ("hi", "hinglish") or ELEVENLABS_ALLOW_FOREIGN):
+                    alt = ELEVENLABS_DEFAULT_VOICE
                 if alt and alt not in tried_voices:
                     print(f"Switching to ElevenLabs premade/account voice: {alt}")
                     voice_id = alt
                     continue
+                raise RuntimeError("No usable Indian ElevenLabs voice available after fallback")
             if e.code in (400, 422) and not minimal_settings:
                 minimal_settings = True
                 continue
@@ -569,19 +635,90 @@ def _elevenlabs_tts(text, out_mp3):
     return None
 
 
-def _synth_with_provider(provider, speak_text, raw_mp3):
-    """Synthesize a single clip with a fixed provider ('elevenlabs', 'edge', or 'gtts')."""
+def _gemini_tts(text, out_wav):
+    """Synthesize natural Indian/Hindi voiceover via Gemini native TTS (PCM 24kHz -> WAV)."""
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY not set")
+    speak_text = _normalize_tts_line(text)
+    style_hint = (
+        "Read this YouTube Shorts narration in a warm, energetic Indian Hindi storyteller tone with crisp pronunciation:\n"
+        if LANG in ("hi", "hinglish") else
+        "Read this YouTube Shorts narration in a crisp, energetic storyteller tone:\n"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": style_hint + speak_text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": GEMINI_TTS_VOICE}
+                }
+            },
+        },
+    }
+    candidates = ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"]
+    tried, discovered, i = set(), False, 0
+    while i < len(candidates):
+        model = candidates[i]
+        i += 1
+        if model in tried:
+            continue
+        tried.add(model)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        )
+        try:
+            with http_open(req, timeout=60, tries=2) as r:
+                data = json.load(r)
+            parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            inline = next((p.get("inlineData") or p.get("inline_data") for p in parts if p.get("inlineData") or p.get("inline_data")), None)
+            if not inline or not inline.get("data"):
+                raise RuntimeError(f"Gemini TTS ({model}) returned no audio data")
+            pcm_bytes = base64.b64decode(inline["data"])
+            mime = inline.get("mimeType") or inline.get("mime_type") or ""
+            m_rate = re.search(r"rate=(\d+)", mime)
+            rate_hz = int(m_rate.group(1)) if m_rate else 24000
+            with wave.open(out_wav, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(rate_hz)
+                wf.writeframes(pcm_bytes)
+            return []
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:200]
+            print(f"Gemini TTS failed ({model}): HTTP {e.code} {body}")
+            if e.code == 404 and not discovered:
+                discovered = True
+                for m in _discover_gemini_models(key, tts=True):
+                    if m not in tried and m not in candidates:
+                        candidates.append(m)
+                continue
+            raise
+    raise RuntimeError("No working Gemini TTS model found")
+
+
+def _synth_with_provider(provider, speak_text, raw_clip):
+    """Synthesize a single clip with a fixed provider ('elevenlabs', 'gemini', 'edge', or 'gtts')."""
     if provider == "elevenlabs":
-        el_words = _elevenlabs_tts(speak_text, raw_mp3)
-        if el_words is None or not os.path.exists(raw_mp3) or os.path.getsize(raw_mp3) <= 1000:
+        el_words = _elevenlabs_tts(speak_text, raw_clip)
+        if el_words is None or not os.path.exists(raw_clip) or os.path.getsize(raw_clip) <= 1000:
             raise RuntimeError("ElevenLabs produced empty audio")
         return el_words
+    if provider == "gemini":
+        words = _gemini_tts(speak_text, raw_clip)
+        if not os.path.exists(raw_clip) or os.path.getsize(raw_clip) <= 1000:
+            raise RuntimeError("Gemini TTS produced empty audio")
+        return words
     if provider == "edge":
         last_err = None
         for attempt in range(3):
             try:
-                words = asyncio.run(_edge_tts_stream(speak_text, raw_mp3))
-                if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
+                words = asyncio.run(_edge_tts_stream(speak_text, raw_clip))
+                if os.path.exists(raw_clip) and os.path.getsize(raw_clip) > 1000:
                     return words
             except Exception as e:
                 last_err = e
@@ -589,27 +726,33 @@ def _synth_with_provider(provider, speak_text, raw_mp3):
         raise RuntimeError(f"edge-tts failed after 3 attempts: {last_err}")
     from gtts import gTTS
     is_hi = LANG == "hi" or any("\u0900" <= ch <= "\u097f" for ch in speak_text)
-    gTTS(speak_text, lang="hi" if is_hi else "en", tld="co.in").save(raw_mp3)
+    gTTS(speak_text, lang="hi" if is_hi else "en", tld="co.in").save(raw_clip)
     return []
 
 
 def synthesize_all_scenes(scenes, tts_texts, work_dir):
     """Guarantee every scene in the video uses the SAME voice provider (no mid-video voice switches)."""
-    providers = []
-    if (os.environ.get("ELEVENLABS_API_KEY") or "").strip():
-        providers.append("elevenlabs")
-    providers.extend(["edge", "gtts"])
+    if TTS_PROVIDER in ("elevenlabs", "gemini", "edge", "gtts"):
+        providers = [TTS_PROVIDER]
+    else:
+        providers = []
+        if (os.environ.get("ELEVENLABS_API_KEY") or "").strip():
+            providers.append("elevenlabs")
+        if (os.environ.get("GEMINI_API_KEY") or "").strip():
+            providers.append("gemini")
+        providers.extend(["edge", "gtts"])
 
     for provider in providers:
         results = []
         ok = True
+        ext = "wav" if provider == "gemini" else "mp3"
         for i, (sc, speak) in enumerate(zip(scenes, tts_texts)):
-            raw_mp3 = f"{work_dir}/raw_s{i}.mp3"
+            raw_clip = f"{work_dir}/raw_s{i}.{ext}"
             tmp_wav = f"{work_dir}/tmp_s{i}.wav"
             out_wav = f"{work_dir}/s{i}.wav"
             try:
-                words = _synth_with_provider(provider, speak, raw_mp3)
-                run(["ffmpeg", "-y", "-i", raw_mp3, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp_wav])
+                words = _synth_with_provider(provider, speak, raw_clip)
+                run(["ffmpeg", "-y", "-i", raw_clip, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp_wav])
                 trim_start, speech_dur, total_dur = _trim_silence_wav(tmp_wav, out_wav, pad_sec=PAD)
                 if words:
                     aligned = []
@@ -626,12 +769,14 @@ def synthesize_all_scenes(scenes, tts_texts, work_dir):
                 results.append((total_dur, speech_dur, mapped))
                 if provider == "elevenlabs":
                     time.sleep(0.35)
+                elif provider == "gemini":
+                    time.sleep(1.5)
             except Exception as e:
                 print(f"TTS provider '{provider}' failed on scene {i}: {e}")
                 ok = False
                 break
             finally:
-                for p in (raw_mp3, tmp_wav):
+                for p in (raw_clip, tmp_wav):
                     if os.path.exists(p):
                         os.remove(p)
         if ok:
