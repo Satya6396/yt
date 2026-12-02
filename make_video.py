@@ -26,10 +26,16 @@ DEFAULT_VOICES = {
     "hinglish": "hi-IN-MadhurNeural",   # native Hindi male; or hi-IN-SwaraNeural (female)
 }
 VOICE = os.environ.get("TTS_VOICE") or DEFAULT_VOICES.get(LANG, "hi-IN-MadhurNeural")
-TTS_RATE = os.environ.get("TTS_RATE") or "+8%"
+TTS_RATE = os.environ.get("TTS_RATE") or "+3%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
-ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL") or "eleven_flash_v2_5"
-ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"  # George (official premade voice; works on Free API)
+ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL") or "eleven_multilingual_v2"
+ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"  # fallback premade voice if no Indian/generated voice exists
+ELEVENLABS_PREFERRED_PREMADE = (
+    "TX3LPaxmHKxFdv7VOQHJ",  # Liam
+    "nPczCjzI2devNBz1zQrb",  # Brian
+    "iP95p4xoKVk53GoZ742B",  # Chris
+    "JBFqnCBsd6RMkjVDRZzb",  # George
+)
 VIDEO_STYLE = (os.environ.get("VIDEO_STYLE") or "editorial").lower()  # "editorial", "modern", "chalkboard", "sketch", or "full"
 FRAMED_STYLES = ("modern", "editorial", "sketch", "chalkboard")
 MEDIA_MODE = (os.environ.get("MEDIA_MODE") or "photos").lower()       # "photos", "videos" or "hybrid"
@@ -38,7 +44,7 @@ FONT = os.environ.get("VIDEO_FONT") or ("Noto Sans Devanagari" if LANG == "hi" e
 W, H = 1080, 1920
 CARD_X, CARD_Y, CARD_W, CARD_H, CARD_R = 64, 340, 952, 1030, 34
 CAPTION_Y, CAPTION_H = 1405, 230
-PAD = 0.08                 # tight breath pause after each scene (seconds)
+PAD = 0.14                 # natural breath pause after each scene (seconds)
 SUBCLIP_MIN_DUR = 4.2      # scenes longer than this split into 2 distinct B-roll cuts
 XFADE_DUR = 0.22           # cross-transition between sub-clips
 WORK = "work"
@@ -223,7 +229,7 @@ async def _edge_tts_stream(text, out_mp3):
     return words
 
 
-def _trim_silence_wav(in_wav, out_wav, pad_sec=PAD, threshold=420):
+def _trim_silence_wav(in_wav, out_wav, pad_sec=PAD, threshold=200):
     """Trim leading/trailing silence in PCM16 mono WAV; return (trim_start_s, speech_dur_s, total_dur_s)."""
     with wave.open(in_wav, "rb") as wf:
         rate = wf.getframerate()
@@ -243,8 +249,8 @@ def _trim_silence_wav(in_wav, out_wav, pad_sec=PAD, threshold=420):
     first = next((i for i, s in enumerate(samples) if abs(s) > threshold), 0)
     last = next((i for i in range(n - 1, -1, -1) if abs(samples[i]) > threshold), n - 1)
 
-    pre = int(0.03 * rate)
-    post = int(0.04 * rate)
+    pre = int(0.05 * rate)
+    post = int(0.08 * rate)
     i0 = max(0, first - pre)
     i1 = min(n, last + post)
     if i1 <= i0:
@@ -280,20 +286,46 @@ def _fallback_word_timings(text, speech_dur):
     return out
 
 
+def _normalize_tts_line(text):
+    """Clean punctuation/symbols so TTS engines pause naturally without swallowing words."""
+    t = (text or "").strip()
+    if not t:
+        return t
+    has_deva = any("\u0900" <= ch <= "\u097f" for ch in t)
+    t = re.sub(r"[?!]{2,}", "?", t)
+    t = re.sub(r"(?<=[A-Za-z])-(?=[A-Za-z])", " ", t)
+    t = re.sub(r"\s*(?:[:;—–]+|--|\s+-\s+)\s*", ", ", t)
+    t = re.sub(r"(\d)\s*%", lambda m: f"{m.group(1)} {'परसेंट' if has_deva else 'percent'}", t)
+    t = t.replace("&", " और " if has_deva else " and ")
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def _to_devanagari_scenes(texts):
-    """Optional: convert Roman Hinglish lines to Devanagari for natural Hindi TTS pronunciation."""
+    """Convert Hinglish/mixed-digit lines into pure phonetic Devanagari for natural Indian TTS."""
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-    if LANG != "hinglish" or not key or not texts:
+    if not texts:
         return texts
+    needs_deva = LANG == "hinglish" or (
+        LANG == "hi" and any(re.search(r"[A-Za-z0-9]", t or "") for t in texts)
+    )
+    if not needs_deva or not key:
+        return [_normalize_tts_line(t) for t in texts]
     prompt = (
-        "Convert each Hinglish line below into natural Devanagari Hindi script for a Hindi voiceover narrator. "
-        "Keep English brand names/places readable in Devanagari or standard spelling and keep numbers as digits. "
-        "Reply ONLY as a JSON array of strings of the exact same length.\n"
+        "Rewrite each YouTube Shorts narration line below into pure Devanagari Hindi script exactly as an Indian storyteller speaks it.\n"
+        "Strict rules:\n"
+        "1. Write 100% in Devanagari script — NO English/Roman letters (A-Z) and NO digits (0-9).\n"
+        "2. Spell ALL numbers, decimals, years, percentages, and ordinals in natural spoken Hindi/Indian words "
+        "(e.g., '828' -> 'आठ सौ अट्ठाईस', '163' -> 'एक सौ तिरसठ', '2.5 guna' -> 'ढाई गुना', '1876' -> 'अठारह सौ छिहत्तर', '50%' -> 'पचास परसेंट').\n"
+        "3. Transliterate EVERY English word, place, brand, and letter phonetically into Devanagari as spoken in India "
+        "(e.g., 'Burj Khalifa' -> 'बुर्ज खलीफा', 'Eiffel Tower' -> 'आइफल टावर', 'Y-shape' -> 'वाई शेप', "
+        "'sunset' -> 'सनसेट', 'floors' -> 'फ्लोर्स', 'planned city' -> 'प्लैंड सिटी', 'follow' -> 'फॉलो').\n"
+        "4. Use natural commas (,) and purna viram (।) for clean breathing pauses.\n"
+        "5. Reply ONLY as a JSON array of strings of the exact same length.\n"
         + json.dumps(texts, ensure_ascii=False)
     )
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
     }
     for model in ("gemini-2.5-flash-lite", "gemini-2.5-flash"):
         try:
@@ -310,11 +342,11 @@ def _to_devanagari_scenes(texts):
             raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw).strip()
             out = json.loads(raw)
             if isinstance(out, list) and len(out) == len(texts) and all(isinstance(x, str) and x.strip() for x in out):
-                print("Hinglish TTS converted to Devanagari via", model)
-                return out
+                print("TTS script normalized to phonetic Devanagari via", model)
+                return [_normalize_tts_line(x) for x in out]
         except Exception as e:
             print(f"Devanagari TTS conversion skipped ({model}): {e}")
-    return texts
+    return [_normalize_tts_line(t) for t in texts]
 
 
 def _map_timings_to_display(display_text, spoken_words, speech_dur):
@@ -368,26 +400,106 @@ def _alignment_to_words(alignment):
     return words
 
 
-def _discover_elevenlabs_voice(key):
-    global _EL_VOICE_CACHE
-    if _EL_VOICE_CACHE:
-        return _EL_VOICE_CACHE
-    req = urllib.request.Request(
-        "https://api.elevenlabs.io/v1/voices",
-        headers={"xi-api-key": key, "Accept": "application/json"},
+def _design_indian_elevenlabs_voice(key):
+    """Try once to generate and save a native Indian Hindi narrator voice on the user's ElevenLabs account."""
+    voice_desc = (
+        "A warm, energetic young Indian male storyteller in his late twenties with an authentic "
+        "North Indian Hindi accent, crisp diction, and engaging conversational pacing for YouTube Shorts."
     )
-    with http_open(req, timeout=30, tries=2) as r:
-        voices = json.load(r).get("voices", [])
+    sample_text = (
+        "नमस्ते दोस्तों! क्या आप जानते हैं कि दुनिया की सबसे ऊंची इमारत बुर्ज खलीफा में आप एक ही दिन में "
+        "दो बार सनसेट देख सकते हैं? चलिए आज ऐसे ही मजेदार फैक्ट्स जानते हैं!"
+    )
+    try:
+        design_req = urllib.request.Request(
+            "https://api.elevenlabs.io/v1/text-to-voice/design",
+            data=json.dumps({
+                "voice_description": voice_desc,
+                "model_id": "eleven_multilingual_ttv_v2",
+                "text": sample_text,
+            }).encode("utf-8"),
+            headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
+        )
+        with http_open(design_req, timeout=45, tries=1) as r:
+            previews = (json.load(r) or {}).get("previews") or []
+        gen_id = (previews[0] or {}).get("generated_voice_id") if previews else None
+        if not gen_id:
+            return None
+
+        save_req = urllib.request.Request(
+            "https://api.elevenlabs.io/v1/text-to-voice",
+            data=json.dumps({
+                "voice_name": "Desi Hindi Narrator",
+                "voice_description": voice_desc,
+                "generated_voice_id": gen_id,
+                "labels": {"accent": "indian", "language": "hi", "gender": "male"},
+            }).encode("utf-8"),
+            headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
+        )
+        with http_open(save_req, timeout=30, tries=1) as r:
+            vid = (json.load(r) or {}).get("voice_id")
+        if vid:
+            print(f"Created ElevenLabs custom Indian voice: Desi Hindi Narrator ({vid})")
+            return vid
+    except Exception as e:
+        print(f"ElevenLabs Voice Design skipped: {e}")
+    return None
+
+
+def _is_indian_voice(v):
+    meta = " ".join([
+        v.get("name") or "",
+        v.get("description") or "",
+        json.dumps(v.get("labels") or {}),
+    ]).lower()
+    return any(tok in meta for tok in ("hindi", "indian", "hinglish", "desi", "india"))
+
+
+def _discover_elevenlabs_voice(key, exclude=None):
+    global _EL_VOICE_CACHE
+    excluded = set(exclude or ())
+    if _EL_VOICE_CACHE and _EL_VOICE_CACHE not in excluded:
+        return _EL_VOICE_CACHE
+
+    voices = []
+    try:
+        req = urllib.request.Request(
+            "https://api.elevenlabs.io/v1/voices",
+            headers={"xi-api-key": key, "Accept": "application/json"},
+        )
+        with http_open(req, timeout=30, tries=2) as r:
+            voices = json.load(r).get("voices", [])
+    except Exception as e:
+        print(f"ElevenLabs voice list lookup skipped: {e}")
+
     # Free API plans can only use premade/cloned/generated voices (library/professional voices return 402)
-    free_ok = [v for v in voices if (v.get("category") or "").lower() in ("premade", "cloned", "generated")]
-    pool = free_ok or voices
+    free_ok = [
+        v for v in voices
+        if (v.get("category") or "").lower() in ("premade", "cloned", "generated")
+        and v.get("voice_id") not in excluded
+    ]
+    pool = free_ok or [v for v in voices if v.get("voice_id") not in excluded]
     for v in pool:
-        labels = json.dumps(v.get("labels") or {}).lower()
-        if "hindi" in labels or "indian" in labels or "hindi" in (v.get("name") or "").lower():
+        if _is_indian_voice(v):
             _EL_VOICE_CACHE = v["voice_id"]
+            print(f"Selected ElevenLabs Indian voice: {v.get('name', _EL_VOICE_CACHE)} ({_EL_VOICE_CACHE})")
+            return _EL_VOICE_CACHE
+
+    if LANG in ("hi", "hinglish"):
+        designed = _design_indian_elevenlabs_voice(key)
+        if designed and designed not in excluded:
+            _EL_VOICE_CACHE = designed
+            return _EL_VOICE_CACHE
+
+    by_id = {v.get("voice_id"): v for v in pool if v.get("voice_id")}
+    for pref_id in ELEVENLABS_PREFERRED_PREMADE:
+        if pref_id in by_id:
+            _EL_VOICE_CACHE = pref_id
+            print(f"Selected ElevenLabs premade voice: {by_id[pref_id].get('name', pref_id)} ({pref_id})")
             return _EL_VOICE_CACHE
     if pool:
         _EL_VOICE_CACHE = pool[0]["voice_id"]
+        print(f"Selected ElevenLabs fallback voice: {pool[0].get('name', _EL_VOICE_CACHE)} ({_EL_VOICE_CACHE})")
     return _EL_VOICE_CACHE
 
 
@@ -396,21 +508,39 @@ def _elevenlabs_tts(text, out_mp3):
     key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
     if not key:
         return None
-    voice_id = _EL_VOICE_CACHE or (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip() or ELEVENLABS_DEFAULT_VOICE
+    env_voice = (os.environ.get("ELEVENLABS_VOICE_ID") or "").strip()
+    if _EL_VOICE_CACHE:
+        voice_id = _EL_VOICE_CACHE
+    elif env_voice and env_voice != ELEVENLABS_DEFAULT_VOICE:
+        voice_id = env_voice
+    elif LANG in ("hi", "hinglish"):
+        voice_id = _discover_elevenlabs_voice(key) or env_voice or ELEVENLABS_DEFAULT_VOICE
+    else:
+        voice_id = env_voice or ELEVENLABS_DEFAULT_VOICE
 
-    for attempt in range(2):
+    speak_text = _normalize_tts_line(text)
+    minimal_settings = False
+    tried_voices = set()
+
+    for _attempt in range(3):
         url = (
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps"
             "?output_format=mp3_44100_128"
         )
-        payload = json.dumps({
-            "text": text,
+        body_obj = {
+            "text": speak_text,
             "model_id": ELEVENLABS_MODEL,
-            "voice_settings": {"stability": 0.45, "similarity_boost": 0.78},
-        }).encode("utf-8")
+            "voice_settings": (
+                {"stability": 0.45, "similarity_boost": 0.80}
+                if minimal_settings else
+                {"stability": 0.45, "similarity_boost": 0.80, "style": 0.25, "use_speaker_boost": True}
+            ),
+        }
+        if not minimal_settings and LANG in ("hi", "hinglish") and any(t in ELEVENLABS_MODEL for t in ("flash", "turbo", "v2_5")):
+            body_obj["language_code"] = "hi"
         req = urllib.request.Request(
             url,
-            data=payload,
+            data=json.dumps(body_obj).encode("utf-8"),
             headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
         )
         try:
@@ -424,13 +554,17 @@ def _elevenlabs_tts(text, out_mp3):
             return _alignment_to_words(data.get("alignment") or data.get("normalized_alignment"))
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:300]
-            print(f"ElevenLabs HTTP {e.code} (voice={voice_id}): {body}")
-            if e.code in (402, 404) and attempt == 0:
-                alt = _discover_elevenlabs_voice(key) or ELEVENLABS_DEFAULT_VOICE
-                if alt and alt != voice_id:
+            print(f"ElevenLabs HTTP {e.code} (voice={voice_id}, model={ELEVENLABS_MODEL}): {body}")
+            if e.code in (402, 404):
+                tried_voices.add(voice_id)
+                alt = _discover_elevenlabs_voice(key, exclude=tried_voices) or ELEVENLABS_DEFAULT_VOICE
+                if alt and alt not in tried_voices:
                     print(f"Switching to ElevenLabs premade/account voice: {alt}")
                     voice_id = alt
                     continue
+            if e.code in (400, 422) and not minimal_settings:
+                minimal_settings = True
+                continue
             raise
     return None
 
