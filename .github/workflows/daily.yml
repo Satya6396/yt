@@ -2,7 +2,7 @@ name: Daily upload
 
 on:
   schedule:
-    - cron: "30 2 * * *"   # every day at  01:30 UTC (8:00 AM IST)
+    - cron: "30 1 * * *"   # every day at 01:30 UTC (7:00 AM IST)
   workflow_dispatch:        # allows manual run from the Actions tab
 
 permissions:
@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -34,7 +34,8 @@ jobs:
           TTS_VOICE: hi-IN-MadhurNeural   # edge-tts fallback voice (or hi-IN-SwaraNeural)
           ELEVENLABS_MODEL: eleven_multilingual_v2   # best natural Hindi/Hinglish quality (or eleven_flash_v2_5 for 2x quota)
           VIDEO_STYLE: editorial  # editorial, modern, chalkboard, sketch, or full
-          MEDIA_MODE: photos      # photos (real stock/landmark photos + Ken Burns), hybrid, or videos
+          MEDIA_MODE: hybrid      # hybrid (real video clips + photos + Ken Burns), photos, or videos
+          CHANNEL_NAME: "Gyan Bites"
           TTS_RATE: "+3%"         # balanced, natural Hindi pacing (used by edge-tts fallback)
           USE_GEMINI: "false"     # set "true" to generate unlimited fresh facts scripts via Gemini immediately
           SCRIPTS_FILE: scripts_hinglish.json,scripts_facts_hinglish.json   # played in this order
@@ -57,7 +58,9 @@ jobs:
         run: |
           if [ "$ENABLE_REELS_FEED" != "true" ]; then exit 0; fi
           ASSET="clip-${{ github.run_number }}.mp4"
-          cp clip.mp4 "$ASSET"
+          SRC_REEL="clip_ig.mp4"
+          [ -f "$SRC_REEL" ] || SRC_REEL="clip.mp4"
+          cp "$SRC_REEL" "$ASSET"
           if gh release view latest-reel >/dev/null 2>&1; then
             gh release upload latest-reel "$ASSET" --clobber
           else
