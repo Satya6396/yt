@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
-          pip install -r requirements.txt pillow
+          pip install --upgrade -r requirements.txt pillow
 
       - name: Make video and upload
         env:
