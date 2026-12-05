@@ -104,8 +104,23 @@ def http_open(req, timeout=60, tries=5):
         try:
             return urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as e:
+            raw_err = e.read() if hasattr(e, "read") else b""
+            e.read = lambda b=raw_err: b
+            err_txt = raw_err.decode("utf-8", "replace")
+            if e.code == 429 and ("perday" in err_txt.lower() or "daily" in err_txt.lower()):
+                raise
             if e.code in (429, 500, 502, 503) and n < tries - 1:
-                wait = 15 * (n + 1)
+                ra = e.headers.get("Retry-After") if e.headers else None
+                m_sec = re.search(r"retry in (\d+(?:\.\d+)?)s", err_txt, re.I)
+                if ra and str(ra).strip().isdigit():
+                    wait = int(ra.strip()) + 1
+                elif m_sec:
+                    wait = int(math.ceil(float(m_sec.group(1)))) + 2
+                elif e.code == 429 and "generativelanguage" in req.full_url:
+                    wait = 32 * (n + 1)
+                else:
+                    wait = 15 * (n + 1)
+                wait = min(max(wait, 5), 65)
                 print(f"HTTP {e.code} from {req.full_url.split('?')[0]}; waiting {wait}s and retrying...")
                 time.sleep(wait)
                 continue
@@ -658,7 +673,7 @@ def _elevenlabs_tts(text, out_mp3):
             headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "application/json"},
         )
         try:
-            with http_open(req, timeout=60, tries=2) as r:
+            with http_open(req, timeout=60, tries=3) as r:
                 data = json.load(r)
             audio_b64 = data.get("audio_base64") or ""
             if not audio_b64:
@@ -723,7 +738,7 @@ def _gemini_tts(text, out_wav):
             headers={"Content-Type": "application/json", "x-goog-api-key": key},
         )
         try:
-            with http_open(req, timeout=60, tries=2) as r:
+            with http_open(req, timeout=60, tries=3) as r:
                 data = json.load(r)
             parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
             inline = next((p.get("inlineData") or p.get("inline_data") for p in parts if p.get("inlineData") or p.get("inline_data")), None)
@@ -766,15 +781,15 @@ def _synth_with_provider(provider, speak_text, raw_clip):
         return words
     if provider == "edge":
         last_err = None
-        for attempt in range(3):
+        for attempt in range(4):
             try:
                 words = asyncio.run(_edge_tts_stream(speak_text, raw_clip))
                 if os.path.exists(raw_clip) and os.path.getsize(raw_clip) > 1000:
                     return words
             except Exception as e:
                 last_err = e
-                time.sleep(1.5 * (attempt + 1))
-        raise RuntimeError(f"edge-tts failed after 3 attempts: {last_err}")
+                time.sleep(2.0 * (attempt + 1))
+        raise RuntimeError(f"edge-tts failed after 4 attempts: {last_err}")
     from gtts import gTTS
     is_hi = LANG == "hi" or any("\u0900" <= ch <= "\u097f" for ch in speak_text)
     gTTS(speak_text, lang="hi" if is_hi else "en", tld="co.in").save(raw_clip)
@@ -859,7 +874,9 @@ def _synth_single_scene(provider, display_text, speak_text, out_wav, work_dir, t
         if provider == "elevenlabs":
             time.sleep(0.35)
         elif provider == "gemini":
-            time.sleep(1.5)
+            time.sleep(3.5)
+        elif provider == "edge":
+            time.sleep(1.0)
         return total_dur, speech_dur, mapped
     finally:
         for p in (raw_clip, tmp_wav):
@@ -2065,16 +2082,28 @@ def build_video(script, out_path, ig_out_path=None):
             ig_disp = _cta_for_platform(sc["text"], "instagram")
             ig_speak = _cta_for_platform(tts_texts[i], "instagram")
             ig_last_wav = f"{WORK}/s{i}_ig.wav"
-            dur_ig, speech_ig, words_ig = _synth_single_scene(
-                _LAST_LOCKED_PROVIDER, ig_disp, ig_speak, ig_last_wav, WORK, f"s{i}_ig"
-            )
-            hud_ig = f"{WORK}/hud{i}_ig.png"
-            ig_last_seg = f"{WORK}/v{i}_ig.mp4"
-            sc_ig = dict(sc, text=ig_disp)
-            cap_ig, ig_last_ass = _render_caption_overlays(words_ig, speech_ig, use_ass, t_cursor, f"{i}_ig")
-            render_scene_hud(script, i, total_scenes, sc_ig, hud_ig, platform="instagram")
-            build_scene_video(media_items, dur_ig, hud_ig, cap_ig, ig_last_seg, i)
-            ig_last_dur = dur_ig
+            try:
+                time.sleep(1.5)
+                try:
+                    dur_ig, speech_ig, words_ig = _synth_single_scene(
+                        _LAST_LOCKED_PROVIDER, ig_disp, ig_speak, ig_last_wav, WORK, f"s{i}_ig"
+                    )
+                except Exception as first_err:
+                    print(f"IG CTA retry after {first_err}")
+                    time.sleep(4.0)
+                    dur_ig, speech_ig, words_ig = _synth_single_scene(
+                        _LAST_LOCKED_PROVIDER, ig_disp, ig_speak, ig_last_wav, WORK, f"s{i}_ig"
+                    )
+                hud_ig = f"{WORK}/hud{i}_ig.png"
+                ig_last_seg = f"{WORK}/v{i}_ig.mp4"
+                sc_ig = dict(sc, text=ig_disp)
+                cap_ig, ig_last_ass = _render_caption_overlays(words_ig, speech_ig, use_ass, t_cursor, f"{i}_ig")
+                render_scene_hud(script, i, total_scenes, sc_ig, hud_ig, platform="instagram")
+                build_scene_video(media_items, dur_ig, hud_ig, cap_ig, ig_last_seg, i)
+                ig_last_dur = dur_ig
+            except Exception as ig_err:
+                print(f"IG CTA variant skipped (using YouTube clip fallback): {ig_err}")
+                ig_last_seg = None
 
         for rp, _ in media_items:
             if os.path.exists(rp):
