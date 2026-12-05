@@ -404,7 +404,7 @@ def main():
                   "(or fix GEMINI_API_KEY for automatic scripts).")
             sys.exit(1)
 
-    credits = build_video(script, "clip.mp4")
+    credits = build_video(script, "clip.mp4", ig_out_path="clip_ig.mp4")
 
     title = f"{script['title']} #Shorts"[:100]
     credit_line = (f"Stock footage: {provider_name()}"
@@ -430,8 +430,9 @@ def main():
     os.makedirs("work", exist_ok=True)
     with open("work/ig_caption.txt", "w", encoding="utf-8") as f:
         f.write(ig_caption)
+    ig_video = "clip_ig.mp4" if os.path.exists("clip_ig.mp4") else "clip.mp4"
     try:
-        upload_instagram("clip.mp4", ig_caption)
+        upload_instagram(ig_video, ig_caption)
     except Exception as e:
         print("Instagram upload failed (YouTube upload succeeded):", e)
 

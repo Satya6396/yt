@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 import wave
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 LANG = (os.environ.get("VIDEO_LANG") or "en").lower()      # "en", "hi" (Hindi) or "hinglish"
 DEFAULT_VOICES = {
@@ -41,15 +41,17 @@ ELEVENLABS_PREFERRED_PREMADE = (
 )
 VIDEO_STYLE = (os.environ.get("VIDEO_STYLE") or "editorial").lower()  # "editorial", "modern", "chalkboard", "sketch", or "full"
 FRAMED_STYLES = ("modern", "editorial", "sketch", "chalkboard")
-MEDIA_MODE = (os.environ.get("MEDIA_MODE") or "photos").lower()       # "photos", "videos" or "hybrid"
+MEDIA_MODE = (os.environ.get("MEDIA_MODE") or "hybrid").lower()       # "hybrid" (photos + videos), "photos", or "videos"
+CHANNEL_NAME = (os.environ.get("CHANNEL_NAME") or "Gyan Bites").strip()
 FONT = os.environ.get("VIDEO_FONT") or ("Noto Sans Devanagari" if LANG == "hi" else "Noto Sans")
 
 W, H = 1080, 1920
 CARD_X, CARD_Y, CARD_W, CARD_H, CARD_R = 64, 340, 952, 1030, 34
 CAPTION_Y, CAPTION_H = 1405, 230
 PAD = 0.14                 # natural breath pause after each scene (seconds)
-SUBCLIP_MIN_DUR = 4.2      # scenes longer than this split into 2 distinct B-roll cuts
+SUBCLIP_MIN_DUR = 2.8      # scenes longer than this split into 2 distinct B-roll cuts
 XFADE_DUR = 0.22           # cross-transition between sub-clips
+SCENE_XFADE_DUR = 0.16     # smooth editorial transition between scenes
 WORK = "work"
 UA = {"User-Agent": "Mozilla/5.0"}
 
@@ -198,10 +200,58 @@ def scene_heading(script, idx, total, scene):
         return scene["heading"]
     if idx == 0:
         return script.get("hook") or script.get("title", "")
+    if idx == total - 1:
+        return f"{CHANNEL_NAME} Recap" if CHANNEL_NAME else "Quick Recap"
     stat = scene.get("stat") or extract_stat(scene["text"])
     if stat:
         return stat
     return _short_clause(scene["text"])
+
+
+def infer_topic_tag(script):
+    """Derive a punchy uppercase topic pill label for the top header bar."""
+    explicit = (script.get("topic_tag") or "").strip()
+    if explicit:
+        return explicit.upper()[:18]
+    blob = " ".join([
+        script.get("title") or "",
+        " ".join(str(t) for t in (script.get("tags") or [])),
+    ]).lower()
+    mapping = (
+        (("space", "planet", "venus", "saturn", "moon", "sun", "star", "universe", "nasa"), "SPACE FACT"),
+        (("ocean", "sea", "mariana", "shark", "octopus", "venice", "island", "water"), "OCEAN & EARTH"),
+        (("brain", "body", "science", "physics", "lightning", "honey", "berry", "botany"), "SCIENCE FACT"),
+        (("internet", "tech", "fiber", "ai", "car", "train", "bullet"), "TECH & DESIGN"),
+        (("history", "ancient", "egypt", "mandir", "temple", "taj", "fort", "jaipur", "sahara"), "HISTORY & WORLD"),
+        (("burj", "tower", "eiffel", "monaco", "maldives", "statue"), "WORLD RECORD"),
+    )
+    for keys, label in mapping:
+        if any(k in blob for k in keys):
+            return label
+    return "GYAN FACT"
+
+
+def _cta_for_platform(text, platform="youtube"):
+    """Adapt closing CTA wording between YouTube ('Subscribe') and Instagram ('Follow')."""
+    out = (text or "").strip()
+    if platform == "instagram":
+        out = re.sub(r"\bsubscribe\b", lambda m: "Follow" if m.group(0)[0].isupper() else "follow", out, flags=re.I)
+        out = out.replace("सब्सक्राइब", "फॉलो")
+    else:
+        out = re.sub(r"\bfollow\b", lambda m: "Subscribe" if m.group(0)[0].isupper() else "subscribe", out, flags=re.I)
+        out = out.replace("फॉलो", "सब्सक्राइब")
+    return out
+
+
+def _takeaways_for_platform(items, platform="youtube"):
+    res = [_cta_for_platform(str(it), platform)[:28] for it in items[:3]]
+    cta_line = f"Subscribe {CHANNEL_NAME}" if platform == "youtube" else f"Follow {CHANNEL_NAME}"
+    if res:
+        if any(k in res[-1].lower() for k in ("follow", "subscribe")):
+            res[-1] = cta_line[:28]
+        elif len(res) < 3:
+            res.append(cta_line[:28])
+    return res or [cta_line[:28]]
 
 
 # ---------------- voice & word boundaries ----------------
@@ -731,8 +781,95 @@ def _synth_with_provider(provider, speak_text, raw_clip):
     return []
 
 
+_LAST_LOCKED_PROVIDER = None
+
+
+def _refine_words_with_energy(wav_path, display_text, speech_dur):
+    """Align fallback word timings onto actual voiced spans in wav_path (skipping silent breaths)."""
+    tokens = display_text.split()
+    if not tokens or not os.path.exists(wav_path):
+        return _fallback_word_timings(display_text, speech_dur)
+    try:
+        with wave.open(wav_path, "rb") as wf:
+            rate = wf.getframerate()
+            raw = wf.readframes(int(speech_dur * rate))
+        samples = array.array("h")
+        samples.frombytes(raw)
+        if not samples:
+            return _fallback_word_timings(display_text, speech_dur)
+        win = max(int(0.025 * rate), 1)
+        active = []
+        for idx in range(0, len(samples), win):
+            chunk = samples[idx:idx + win]
+            peak = max(abs(x) for x in chunk) if chunk else 0
+            active.append(peak > 260)
+        # Bridge tiny dips (< 5 windows = 125ms) inside words/syllables
+        filled = list(active)
+        gap = 0
+        for j, flag in enumerate(active):
+            if not flag:
+                gap += 1
+            else:
+                if 0 < gap <= 5:
+                    for k in range(j - gap, j):
+                        filled[k] = True
+                gap = 0
+        voiced_idx = [j for j, f in enumerate(filled) if f]
+        if len(voiced_idx) < max(len(tokens), 2):
+            return _fallback_word_timings(display_text, speech_dur)
+        weights = [max(len(t), 2) for t in tokens]
+        total_w = sum(weights)
+        nv = len(voiced_idx)
+        out, w_acc = [], 0
+        for ti, (tok, w) in enumerate(zip(tokens, weights)):
+            i0 = min(int(round(w_acc * nv / total_w)), nv - 1)
+            w_acc += w
+            i1 = min(int(round(w_acc * nv / total_w)), nv - 1)
+            st = voiced_idx[i0] * (win / rate)
+            en = (voiced_idx[max(i1, i0)] + 1) * (win / rate)
+            out.append({"text": tok, "start": min(st, speech_dur - 0.05), "dur": max(en - st, 0.08)})
+        return out
+    except Exception:
+        return _fallback_word_timings(display_text, speech_dur)
+
+
+def _synth_single_scene(provider, display_text, speak_text, out_wav, work_dir, tag):
+    ext = "wav" if provider == "gemini" else "mp3"
+    raw_clip = f"{work_dir}/raw_{tag}.{ext}"
+    tmp_wav = f"{work_dir}/tmp_{tag}.wav"
+    try:
+        words = _synth_with_provider(provider, speak_text, raw_clip)
+        run(["ffmpeg", "-y", "-i", raw_clip, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp_wav])
+        trim_start, speech_dur, total_dur = _trim_silence_wav(tmp_wav, out_wav, pad_sec=PAD)
+        if words:
+            aligned = []
+            for w in words:
+                st = max(0.0, w["start"] - trim_start)
+                if st < speech_dur:
+                    aligned.append({
+                        "text": w["text"],
+                        "start": st,
+                        "dur": min(w["dur"], max(speech_dur - st, 0.05)),
+                    })
+            words = aligned
+        if words:
+            mapped = _map_timings_to_display(display_text, words, speech_dur)
+        else:
+            mapped = _refine_words_with_energy(out_wav, display_text, speech_dur)
+        if provider == "elevenlabs":
+            time.sleep(0.35)
+        elif provider == "gemini":
+            time.sleep(1.5)
+        return total_dur, speech_dur, mapped
+    finally:
+        for p in (raw_clip, tmp_wav):
+            if os.path.exists(p):
+                os.remove(p)
+
+
 def synthesize_all_scenes(scenes, tts_texts, work_dir):
     """Guarantee every scene in the video uses the SAME voice provider (no mid-video voice switches)."""
+    global _LAST_LOCKED_PROVIDER
     if TTS_PROVIDER in ("elevenlabs", "gemini", "edge", "gtts"):
         providers = [TTS_PROVIDER]
     else:
@@ -746,41 +883,16 @@ def synthesize_all_scenes(scenes, tts_texts, work_dir):
     for provider in providers:
         results = []
         ok = True
-        ext = "wav" if provider == "gemini" else "mp3"
         for i, (sc, speak) in enumerate(zip(scenes, tts_texts)):
-            raw_clip = f"{work_dir}/raw_s{i}.{ext}"
-            tmp_wav = f"{work_dir}/tmp_s{i}.wav"
             out_wav = f"{work_dir}/s{i}.wav"
             try:
-                words = _synth_with_provider(provider, speak, raw_clip)
-                run(["ffmpeg", "-y", "-i", raw_clip, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp_wav])
-                trim_start, speech_dur, total_dur = _trim_silence_wav(tmp_wav, out_wav, pad_sec=PAD)
-                if words:
-                    aligned = []
-                    for w in words:
-                        st = max(0.0, w["start"] - trim_start)
-                        if st < speech_dur:
-                            aligned.append({
-                                "text": w["text"],
-                                "start": st,
-                                "dur": min(w["dur"], max(speech_dur - st, 0.05)),
-                            })
-                    words = aligned
-                mapped = _map_timings_to_display(sc["text"], words, speech_dur)
-                results.append((total_dur, speech_dur, mapped))
-                if provider == "elevenlabs":
-                    time.sleep(0.35)
-                elif provider == "gemini":
-                    time.sleep(1.5)
+                results.append(_synth_single_scene(provider, sc["text"], speak, out_wav, work_dir, f"s{i}"))
             except Exception as e:
                 print(f"TTS provider '{provider}' failed on scene {i}: {e}")
                 ok = False
                 break
-            finally:
-                for p in (raw_clip, tmp_wav):
-                    if os.path.exists(p):
-                        os.remove(p)
         if ok:
+            _LAST_LOCKED_PROVIDER = provider
             print(f"TTS provider locked for all {len(scenes)} scenes: {provider}")
             return results
     raise RuntimeError("All TTS providers failed.")
@@ -1016,7 +1128,18 @@ def _normalize_photo(raw_path, clean_jpg):
         im.save(clean_jpg, "JPEG", quality=92)
 
 
-def get_media_for_scene(query, used, out_prefix, count=2):
+def _domain_fallback_query(query):
+    ql = (query or "").lower()
+    if any(k in ql for k in ("space", "planet", "venus", "saturn", "moon", "sun", "star", "supernova", "neutron", "pulsar")):
+        return "deep space galaxy stars"
+    if any(k in ql for k in ("ocean", "sea", "shark", "octopus", "mariana", "coral", "submarine")):
+        return "deep blue ocean underwater"
+    if any(k in ql for k in ("brain", "neural", "medical", "honey", "strawberry", "lightning", "storm")):
+        return "science macro nature"
+    return "cinematic landscape"
+
+
+def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=False):
     """Fetch up to `count` real stock photos (and/or videos per MEDIA_MODE). Returns ([(path, kind)], credits)."""
     px_key = (os.environ.get("PEXELS_API_KEY") or "").strip()
     pb_key = (os.environ.get("PIXABAY_API_KEY") or "").strip()
@@ -1024,7 +1147,7 @@ def get_media_for_scene(query, used, out_prefix, count=2):
     candidates = []
     words = query.split()
     queries = []
-    for q in (query, " ".join(words[:2]), words[0] if words else "", "world city"):
+    for q in (query, " ".join(words[:2]), words[0] if words else "", _domain_fallback_query(query)):
         if q and q not in queries:
             queries.append(q)
 
@@ -1039,15 +1162,15 @@ def get_media_for_scene(query, used, out_prefix, count=2):
             if len(candidates) < count:
                 candidates.extend(_wikimedia_photo_candidates(q, used, count - len(candidates)))
 
-    if (MEDIA_MODE == "videos" or (MEDIA_MODE == "hybrid" and len(candidates) < count)) and (px_key or pb_key):
-        need = count if MEDIA_MODE == "videos" else count - len(candidates)
+    if (MEDIA_MODE == "videos" or (MEDIA_MODE == "hybrid" and (len(candidates) < count or count >= 2))) and (px_key or pb_key):
+        need = count if MEDIA_MODE == "videos" else max(1, count - len(candidates))
         v_cands = []
         if px_key:
             v_cands.extend((u, w, "video") for u, w in _pexels_candidates(query, px_key, used, need))
         if len(v_cands) < need and pb_key:
             v_cands.extend((u, w, "video") for u, w in _pixabay_candidates(query, pb_key, used, need - len(v_cands)))
         if MEDIA_MODE == "hybrid" and v_cands and candidates:
-            candidates = [candidates[0], v_cands[0]]
+            candidates = [v_cands[0], candidates[0]] if prefer_video_first else [candidates[0], v_cands[0]]
         else:
             candidates.extend(v_cands)
 
@@ -1084,10 +1207,7 @@ def get_media_for_scene(query, used, out_prefix, count=2):
 
 # ---------------- captions & overlays ----------------
 
-def group_word_chunks(words, speech_dur, max_words=3, max_chars=20):
-    """Group word timestamps into tight 2-3 word chunks with continuous timing."""
-    if not words:
-        return []
+def _raw_word_chunks(words, max_words=3, max_chars=20):
     raw_chunks, cur = [], []
     for w in words:
         cur_text = " ".join(x["text"] for x in cur + [w])
@@ -1101,7 +1221,14 @@ def group_word_chunks(words, speech_dur, max_words=3, max_chars=20):
                 cur = []
     if cur:
         raw_chunks.append(cur)
+    return raw_chunks
 
+
+def group_word_chunks(words, speech_dur, max_words=3, max_chars=20):
+    """Group word timestamps into tight 2-3 word chunks with continuous timing."""
+    if not words:
+        return []
+    raw_chunks = _raw_word_chunks(words, max_words=max_words, max_chars=max_chars)
     chunks = []
     for idx, ch in enumerate(raw_chunks):
         t0 = ch[0]["start"]
@@ -1112,6 +1239,23 @@ def group_word_chunks(words, speech_dur, max_words=3, max_chars=20):
         t1 = max(t1, t0 + 0.14)
         chunks.append((t0, t1, " ".join(x["text"] for x in ch)))
     return chunks
+
+
+def build_karaoke_events(words, speech_dur, max_words=3, max_chars=20):
+    """Expand 2-3 word chunks into per-word active-highlight events (t0, t1, tokens, active_idx, chunk_idx)."""
+    if not words:
+        return []
+    raw_chunks = _raw_word_chunks(words, max_words=max_words, max_chars=max_chars)
+    events = []
+    for cidx, ch in enumerate(raw_chunks):
+        tokens = [w["text"] for w in ch]
+        c_end = raw_chunks[cidx + 1][0]["start"] if cidx + 1 < len(raw_chunks) else max(ch[-1]["start"] + ch[-1]["dur"], speech_dur)
+        for wi, w in enumerate(ch):
+            wt0 = w["start"]
+            wt1 = ch[wi + 1]["start"] if wi + 1 < len(ch) else c_end
+            wt1 = max(wt1, wt0 + 0.06)
+            events.append((wt0, wt1, tokens, wi, cidx))
+    return events
 
 
 def ass_time(t):
@@ -1214,13 +1358,13 @@ def _tape_strip(canvas, center, angle_deg, fill=(232, 217, 182, 210)):
     canvas.alpha_composite(tape, (int(center[0] - tape.width // 2), int(center[1] - tape.height // 2)))
 
 
-def render_caption_card(text, path, chunk_idx=0):
-    """Render a paper-cutout, sketch-ink, or chalkboard caption card PNG."""
+def render_caption_card(text_or_tokens, path, chunk_idx=0, active_idx=-1):
+    """Render a paper-cutout, sketch-ink, or chalkboard caption card PNG with optional karaoke word highlight."""
     img = Image.new("RGBA", (W, CAPTION_H), (0, 0, 0, 0))
     font = get_font(56, bold=True)
     probe_draw = ImageDraw.Draw(img)
 
-    tokens = text.split()
+    tokens = text_or_tokens.split() if isinstance(text_or_tokens, str) else list(text_or_tokens)
     space_w = probe_draw.textlength(" ", font=font)
     widths = [probe_draw.textlength(tok, font=font) for tok in tokens]
     total_w = sum(widths) + space_w * max(len(tokens) - 1, 0)
@@ -1231,7 +1375,7 @@ def render_caption_card(text, path, chunk_idx=0):
         widths = [probe_draw.textlength(tok, font=font) for tok in tokens]
         total_w = sum(widths) + space_w * max(len(tokens) - 1, 0)
 
-    pad_x, pad_y = 42, 24
+    pad_x, pad_y = 44, 24
     bbox = probe_draw.textbbox((0, 0), "Ag", font=font)
     text_h = bbox[3] - bbox[1]
     box_w = min(W - 80, int(total_w + pad_x * 2))
@@ -1270,18 +1414,22 @@ def render_caption_card(text, path, chunk_idx=0):
     cd = ImageDraw.Draw(card)
     x = (W - total_w) / 2
     y = by0 + pad_y - bbox[1] - 2
-    for tok, tw in zip(tokens, widths):
+    for wi, (tok, tw) in enumerate(zip(tokens, widths)):
         is_num = bool(re.search(r"\d|%", tok))
+        is_act = (wi == active_idx)
+        if is_act:
+            pill_col = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else HIGHLIGHTER)
+            cd.rounded_rectangle([x - 10, by0 + 10, x + tw + 10, by0 + box_h - 10], radius=12, fill=pill_col)
         if VIDEO_STYLE == "modern":
-            color = MODERN_GOLD if is_num else MODERN_TEXT
+            color = INK if is_act else (MODERN_GOLD if is_num else MODERN_TEXT)
         elif VIDEO_STYLE == "chalkboard":
-            color = CHALK_YELLOW if is_num else CHALK_WHITE
+            color = INK if is_act else (CHALK_YELLOW if is_num else CHALK_WHITE)
         elif VIDEO_STYLE == "sketch":
-            if is_num:
+            if is_num and not is_act:
                 cd.rounded_rectangle([x - 6, y + 6, x + tw + 6, y + text_h + 6], radius=6, fill=HIGHLIGHTER)
             color = ACCENT if is_num else INK
         else:
-            color = ACCENT if is_num else INK
+            color = ACCENT if (is_num and not is_act) else INK
         cd.text((x, y), tok, font=font, fill=color)
         x += tw + space_w
 
@@ -1337,11 +1485,14 @@ def _board_canvas(style):
     return img
 
 
-def render_scene_hud(script, idx, total_scenes, scene, path):
-    """Render scene frame overlay PNG (1080x1920): board matte + header + stat sticker + closing card."""
+def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube"):
+    """Render scene frame overlay PNG (1080x1920): board matte + topic pill + header + stat + closing card + brand."""
     dev = LANG == "hi"
     heading = scene_heading(script, idx, total_scenes, scene)
+    if idx == total_scenes - 1:
+        heading = _cta_for_platform(heading, platform)
     stat_badge = scene.get("stat") or extract_stat(scene["text"])
+    topic_tag = infer_topic_tag(script)
     is_modern = VIDEO_STYLE == "modern"
     is_chalk = VIDEO_STYLE == "chalkboard"
     is_sketch = VIDEO_STYLE == "sketch"
@@ -1367,6 +1518,21 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
         )
         canvas.putalpha(mask)
 
+        # Subtle bottom gradient scrim inside the photo/video card for depth + crisp stat readability
+        scrim = Image.new("RGBA", (CARD_W, CARD_H), (0, 0, 0, 0))
+        sgd = ImageDraw.Draw(scrim)
+        for dy in range(CARD_H - 210, CARD_H):
+            t_s = (dy - (CARD_H - 210)) / 210.0
+            sgd.line([(0, dy), (CARD_W, dy)], fill=(12, 12, 16, int(135 * (t_s ** 1.5))))
+        scrim_mask = Image.new("L", (CARD_W, CARD_H), 0)
+        ImageDraw.Draw(scrim_mask).rounded_rectangle(
+            [0, 0, CARD_W, CARD_H],
+            radius=10 if (is_chalk or is_sketch) else CARD_R,
+            fill=255,
+        )
+        scrim.putalpha(ImageChops.multiply(scrim.getchannel("A"), scrim_mask))
+        canvas.alpha_composite(scrim, (CARD_X, CARD_Y))
+
         draw = ImageDraw.Draw(canvas)
         if is_modern:
             draw.rounded_rectangle(
@@ -1387,15 +1553,25 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
                 radius=CARD_R, outline=(210, 202, 186, 255), width=3,
             )
 
+        # Centered Top Topic Pill (clean symmetry, no corner dots)
+        if not dev:
+            t_font = get_font(26, bold=True)
+            tw = int(draw.textlength(topic_tag, font=t_font)) + 36
+            tx0 = (W - tw) // 2
+            pill_fill = MODERN_CARD if is_modern else ((32, 46, 40, 235) if is_chalk else ACCENT_SOFT)
+            pill_edge = MODERN_GOLD if is_modern else (CHALK_YELLOW if is_chalk else ACCENT)
+            draw.rounded_rectangle([tx0, 58, tx0 + tw, 102], radius=22, fill=pill_fill, outline=pill_edge, width=2)
+            draw.text((tx0 + 18, 65), topic_tag, font=t_font, fill=pill_edge)
+
         if not dev and heading:
-            h_font = get_font(56 if idx == 0 else 60, bold=True)
+            h_font = get_font(56 if idx == 0 else 58, bold=True)
             lines = wrap_text(draw, heading, h_font, W - 120, max_lines=2)
-            hy = 128 if len(lines) == 2 else 168
+            hy = 136 if len(lines) == 2 else 174
             for li, line in enumerate(lines):
                 lw = draw.textlength(line, font=h_font)
                 lx = (W - lw) / 2
-                if is_sketch and li == len(lines) - 1:
-                    draw.rounded_rectangle([lx - 10, hy + 18, lx + lw + 10, hy + 62], radius=8, fill=HIGHLIGHTER)
+                if (is_sketch or idx == 0) and li == len(lines) - 1 and not is_modern and not is_chalk:
+                    draw.rounded_rectangle([lx - 10, hy + 20, lx + lw + 10, hy + 64], radius=8, fill=HIGHLIGHTER)
                 draw.text((lx, hy), line, font=h_font, fill=MODERN_TEXT if is_modern else (CHALK_WHITE if is_chalk else INK))
                 if is_modern and li == len(lines) - 1:
                     bar_w = min(lw * 0.55, 220)
@@ -1454,7 +1630,7 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
     # Closing Notebook/Board Checklist Card on the final scene
     if not dev and idx == total_scenes - 1:
         if script.get("takeaways"):
-            items = script["takeaways"]
+            raw_items = script["takeaways"]
         else:
             derived = []
             for sc_item in script.get("scenes", [])[:-1]:
@@ -1468,10 +1644,10 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
                         derived.append(cl)
                     if len(derived) >= 2:
                         break
-            items = derived[:2] + ["Follow For More"]
-        items = [str(it)[:28] for it in items[:3]]
+            raw_items = derived[:2] + ["Follow For More"]
+        items = _takeaways_for_platform(raw_items, platform)
         c_font = get_font(40, bold=True)
-        box_w, box_h = 700, 82 + len(items) * 76
+        box_w, box_h = 720, 82 + len(items) * 76
         cx0 = (W - box_w) // 2
         cy0 = CARD_Y + (CARD_H - box_h) // 2
         card_fill = MODERN_CARD if is_modern else ((26, 38, 33, 238) if is_chalk else (252, 250, 245, 242))
@@ -1505,6 +1681,30 @@ def render_scene_hud(script, idx, total_scenes, scene, path):
                 d.text((cx0 + 122, iy + 1), item, font=c_font, fill=INK)
             iy += 76
 
+    # Bottom Gyan Bites branding + platform CTA pill
+    if not dev and VIDEO_STYLE in FRAMED_STYLES and CHANNEL_NAME:
+        b_font = get_font(30, bold=True)
+        bd = ImageDraw.Draw(canvas)
+        if idx == total_scenes - 1:
+            cta_label = f"SUBSCRIBE  •  {CHANNEL_NAME}" if platform == "youtube" else f"FOLLOW  •  {CHANNEL_NAME}"
+            cta_col = (220, 38, 38, 245) if platform == "youtube" else (219, 39, 119, 245)
+            cw = int(bd.textlength(cta_label, font=b_font)) + 64
+            bx0, by0 = (W - cw) // 2, 1696
+            _draw_shadow_card(
+                canvas, [bx0, by0, bx0 + cw, by0 + 62], radius=31,
+                fill=cta_col, border=None, shadow_offset=(0, 6), shadow_blur=10, shadow_alpha=75,
+            )
+            ImageDraw.Draw(canvas).text((bx0 + 32, by0 + 12), cta_label, font=b_font, fill=(255, 255, 255, 255))
+        else:
+            brand_text = f"{CHANNEL_NAME}  •  Daily Facts"
+            bw = int(bd.textlength(brand_text, font=b_font)) + 44
+            bx0, by0 = (W - bw) // 2, 1702
+            pill_bg = (15, 23, 42, 180) if is_modern else ((32, 46, 40, 180) if is_chalk else (252, 250, 245, 215))
+            pill_br = MODERN_BORDER if is_modern else ((226, 232, 240, 120) if is_chalk else PILL_BORDER)
+            txt_col = MODERN_TEXT if is_modern else (CHALK_WHITE if is_chalk else MUTED_INK)
+            bd.rounded_rectangle([bx0, by0, bx0 + bw, by0 + 52], radius=26, fill=pill_bg, outline=pill_br, width=2)
+            bd.text((bx0 + 22, by0 + 8), brand_text, font=b_font, fill=txt_col)
+
     canvas.save(path)
 
 
@@ -1534,26 +1734,90 @@ def make_whoosh_wav(path, dur=0.18, rate=44100):
         wf.writeframes(samples.tobytes())
 
 
+def make_hook_chime_wav(path, dur=0.28, rate=44100):
+    """Synthesize a crisp, soft opening hook pop/chime for the very first frame."""
+    n = int(dur * rate)
+    samples = array.array("h")
+    for i in range(n):
+        t = i / rate
+        env1 = math.exp(-16.0 * t)
+        env2 = math.exp(-14.0 * max(t - 0.08, 0.0)) if t >= 0.08 else 0.0
+        sig = 0.55 * env1 * math.sin(2 * math.pi * 587.33 * t) + 0.55 * env2 * math.sin(2 * math.pi * 880.0 * t)
+        samples.append(int(max(-1.0, min(1.0, sig * 0.42)) * 32767))
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(samples.tobytes())
+
+
+def make_bgm_wav(path, dur=9.6, rate=44100):
+    """Synthesize a seamless 4-chord warm lo-fi documentary bed (loops cleanly via ffmpeg)."""
+    bar_sec = 2.4
+    chords = (
+        (130.81, 261.63, 329.63, 392.00, 493.88),
+        (110.00, 220.00, 261.63, 329.63, 392.00),
+        (87.31,  174.61, 220.00, 261.63, 329.63),
+        (98.00,  196.00, 246.94, 293.66, 329.63),
+    )
+    loop_dur = bar_sec * len(chords)
+    total_samples = int(round(loop_dur * rate))
+    beat_sec = 0.60
+    buf = array.array("h")
+    tau = 2.0 * math.pi
+    for i in range(total_samples):
+        t = i / rate
+        cidx = int(t // bar_sec) % len(chords)
+        bar_t = (t % bar_sec) / bar_sec
+        chord_env = math.sin(math.pi * min(max(bar_t, 0.01), 0.99)) ** 0.35
+        freqs = chords[cidx]
+        pad = 0.28 * math.sin(tau * freqs[0] * t)
+        for fi, f in enumerate(freqs[1:]):
+            pad += (0.16 / (fi + 1)) * math.sin(tau * f * t + fi * 0.5)
+        beat_t = t % beat_sec
+        pulse = 0.22 * math.exp(-9.0 * beat_t) * math.sin(tau * (freqs[0] * 0.5) * t)
+        val = (pad * chord_env + pulse) * 0.45
+        buf.append(int(max(-1.0, min(1.0, val)) * 32767))
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(buf.tobytes())
+
+
 # ---------------- scene video assembly ----------------
 
-def _clip_filter(w, h, dur, zoom_in=True, is_photo=False):
-    zp_expr = "min(1.0+0.0009*on,1.10)" if zoom_in else "max(1.10-0.0009*on,1.0)"
-    frames = max(int(round(dur * 30)) + 4, 15) if is_photo else 1
+def _clip_filter(w, h, dur, zoom_in=True, is_photo=False, motion=None):
+    mode = motion or ("zoom_in" if zoom_in else "zoom_out")
+    n_frames = max(int(round(dur * 30)), 1)
+    frames = max(n_frames + 4, 15) if is_photo else 1
     pre = f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2}:x='(iw-ow)/2':y='(ih-oh)*0.38'"
     if not is_photo:
         pre += ",fps=30"
+
+    if mode == "pan_right":
+        z_expr, x_expr, y_expr = "1.12", f"(iw-iw/zoom)*min(on/{n_frames},1)", "ih/2-(ih/zoom/2)"
+    elif mode == "pan_left":
+        z_expr, x_expr, y_expr = "1.12", f"(iw-iw/zoom)*max(1-on/{n_frames},0)", "ih/2-(ih/zoom/2)"
+    elif mode == "zoom_out":
+        z_expr, x_expr, y_expr = "max(1.14-0.0018*on,1.0)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+    else:
+        z_expr, x_expr, y_expr = "min(1.0+0.0018*on,1.14)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+
     return (
         f"{pre},"
-        f"zoompan=z='{zp_expr}':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=30,"
-        f"eq=contrast=1.05:saturation=1.08,setsar=1,format=yuv420p"
+        f"zoompan=z='{z_expr}':d={frames}:x='{x_expr}':y='{y_expr}':s={w}x{h}:fps=30,"
+        f"eq=contrast=1.08:saturation=1.15:brightness=0.01,unsharp=5:5:0.45:5:5:0.0,vignette=PI/6,setsar=1,format=yuv420p"
     )
 
 
 def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
-    """Assemble motion photos/clips (1 or 2 sub-cuts) + HUD matte + caption cards for one scene."""
+    """Assemble motion photos/clips (1 or 2 sub-cuts with varied pan/zoom) + HUD matte + caption cards."""
     is_framed = VIDEO_STYLE in FRAMED_STYLES
     vw, vh = (CARD_W, CARD_H) if is_framed else (W, H)
     vx, vy = (CARD_X, CARD_Y) if is_framed else (0, 0)
+    motions = ("zoom_in", "pan_right", "zoom_out", "pan_left")
+    sub_tr = ("smoothleft", "fade", "smoothup", "wipeleft")[idx % 4]
 
     cmd = ["ffmpeg", "-y"]
     if len(media_items) >= 2 and dur >= SUBCLIP_MIN_DUR:
@@ -1565,10 +1829,12 @@ def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
                 cmd += ["-i", p]
             else:
                 cmd += ["-stream_loop", "-1", "-t", f"{d:.3f}", "-i", p]
+        m0 = motions[(idx * 2) % len(motions)]
+        m1 = motions[(idx * 2 + 1) % len(motions)]
         f_parts = [
-            f"[0:v]{_clip_filter(vw, vh, d1, zoom_in=(idx % 2 == 0), is_photo=(k0 == 'photo'))},trim=duration={d1:.3f},setpts=PTS-STARTPTS[c0]",
-            f"[1:v]{_clip_filter(vw, vh, d2, zoom_in=(idx % 2 != 0), is_photo=(k1 == 'photo'))},trim=duration={d2:.3f},setpts=PTS-STARTPTS[c1]",
-            f"[c0][c1]xfade=transition=smoothleft:duration={XFADE_DUR:.2f}:offset={d1 - XFADE_DUR:.3f}[vid]",
+            f"[0:v]{_clip_filter(vw, vh, d1, is_photo=(k0 == 'photo'), motion=m0)},trim=duration={d1:.3f},setpts=PTS-STARTPTS[c0]",
+            f"[1:v]{_clip_filter(vw, vh, d2, is_photo=(k1 == 'photo'), motion=m1)},trim=duration={d2:.3f},setpts=PTS-STARTPTS[c1]",
+            f"[c0][c1]xfade=transition={sub_tr}:duration={XFADE_DUR:.2f}:offset={d1 - XFADE_DUR:.3f}[vid]",
         ]
         next_idx = 2
     else:
@@ -1577,7 +1843,8 @@ def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
             cmd += ["-i", p0]
         else:
             cmd += ["-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", p0]
-        f_parts = [f"[0:v]{_clip_filter(vw, vh, dur, zoom_in=(idx % 2 == 0), is_photo=(k0 == 'photo'))},trim=duration={dur:.3f},setpts=PTS-STARTPTS[vid]"]
+        m0 = motions[idx % len(motions)]
+        f_parts = [f"[0:v]{_clip_filter(vw, vh, dur, is_photo=(k0 == 'photo'), motion=m0)},trim=duration={dur:.3f},setpts=PTS-STARTPTS[vid]"]
         next_idx = 1
 
     if is_framed:
@@ -1614,82 +1881,72 @@ def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
     run(cmd)
 
 
-# ---------------- build ----------------
+def _assemble_scene_clips(seg_paths, scene_durs, out_mp4):
+    """Join scenes with crisp editorial xfade wipes at exact cumulative audio boundaries."""
+    if len(seg_paths) == 1:
+        shutil.copyfile(seg_paths[0], out_mp4)
+        return
+    if SCENE_XFADE_DUR > 0:
+        try:
+            cmd = ["ffmpeg", "-y"]
+            for p in seg_paths:
+                cmd += ["-i", p]
+            transitions = ("smoothleft", "fade", "wipeleft", "slideleft")
+            filters = []
+            cur = "[0:v]"
+            t_acc = 0.0
+            for j in range(len(seg_paths) - 1):
+                t_acc += scene_durs[j]
+                nxt = f"[{j + 1}:v]"
+                out_lbl = "[vout]" if j == len(seg_paths) - 2 else f"[xf{j}]"
+                tr = transitions[j % len(transitions)]
+                filters.append(f"{cur}{nxt}xfade=transition={tr}:duration={SCENE_XFADE_DUR:.2f}:offset={t_acc:.3f}{out_lbl}")
+                cur = out_lbl
+            cmd += [
+                "-filter_complex", ";".join(filters),
+                "-map", "[vout]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-pix_fmt", "yuv420p", out_mp4,
+            ]
+            run(cmd)
+            return
+        except Exception as e:
+            print(f"Scene xfade fallback to concat: {e}")
 
-def build_video(script, out_path):
-    shutil.rmtree(WORK, ignore_errors=True)
-    os.makedirs(WORK)
+    list_txt = out_mp4 + ".txt"
+    with open(list_txt, "w", encoding="utf-8") as f:
+        f.write("".join(f"file '{os.path.abspath(p)}'\n" for p in seg_paths))
+    try:
+        run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", out_mp4])
+    finally:
+        if os.path.exists(list_txt):
+            os.remove(list_txt)
 
-    used, credits = set(), []
-    seg_names, wav_names = [], []
-    scene_starts, all_ass_chunks = [], []
-    t_cursor = 0.0
-    total_scenes = len(script["scenes"])
-    use_ass = (LANG == "hi")
-    tts_texts = _to_devanagari_scenes([sc["text"] for sc in script["scenes"]])
-    audio_timings = synthesize_all_scenes(script["scenes"], tts_texts, WORK)
 
-    for i, sc in enumerate(script["scenes"]):
-        hud = f"{WORK}/hud{i}.png"
-        seg = f"{WORK}/v{i}.mp4"
+def _build_master_audio(wav_paths, scene_durs, total_dur, out_wav, work_dir, whoosh_wav, chime_wav, bgm_wav, tag="yt"):
+    list_txt = f"{work_dir}/audios_{tag}.txt"
+    voice_all = f"{work_dir}/voice_{tag}.wav"
+    with open(list_txt, "w", encoding="utf-8") as f:
+        f.write("".join(f"file '{os.path.abspath(p)}'\n" for p in wav_paths))
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", voice_all])
 
-        dur, speech_dur, words = audio_timings[i]
-        chunks = group_word_chunks(words, speech_dur)
-
-        cap_overlays = []
-        if use_ass:
-            for t0, t1, txt in chunks:
-                all_ass_chunks.append((t_cursor + t0, t_cursor + t1, txt))
-        else:
-            for k, (t0, t1, txt) in enumerate(chunks):
-                cap_png = f"{WORK}/cap_{i}_{k}.png"
-                render_caption_card(txt, cap_png, chunk_idx=k)
-                cap_overlays.append((t0, t1, cap_png))
-
-        render_scene_hud(script, i, total_scenes, sc, hud)
-
-        clip_count = 2 if dur >= SUBCLIP_MIN_DUR else 1
-        media_items, sc_credits = get_media_for_scene(sc["q"], used, f"{WORK}/raw{i}", count=clip_count)
-        for who in sc_credits:
-            if who not in credits:
-                credits.append(who)
-
-        build_scene_video(media_items, dur, hud, cap_overlays, seg, i)
-
-        for rp, _ in media_items:
-            if os.path.exists(rp):
-                os.remove(rp)
-
-        scene_starts.append(t_cursor)
-        t_cursor += dur
-        seg_names.append(f"v{i}.mp4")
-        wav_names.append(f"s{i}.wav")
-        time.sleep(1)
-
-    for name, files in (("videos.txt", seg_names), ("audios.txt", wav_names)):
-        with open(f"{WORK}/{name}", "w") as f:
-            f.write("".join(f"file '{n}'\n" for n in files))
-
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", f"{WORK}/videos.txt",
-         "-c", "copy", f"{WORK}/video_all.mp4"])
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", f"{WORK}/audios.txt",
-         "-c", "copy", f"{WORK}/voice_all.wav"])
-
-    # Mix voice + subtle transition whooshes (+ optional assets/bg_music.mp3) + loudnorm
-    whoosh_wav = f"{WORK}/whoosh.wav"
-    make_whoosh_wav(whoosh_wav)
-    final_audio = f"{WORK}/audio_master.wav"
-
-    bg_music = next(
-        (p for p in ("assets/bg_music.mp3", "assets/bg_music.wav") if os.path.exists(p)),
-        None,
-    )
-    a_cmd = ["ffmpeg", "-y", "-i", f"{WORK}/voice_all.wav"]
+    a_cmd = ["ffmpeg", "-y", "-i", voice_all]
     a_filters = []
     mix_labels = ["[0:a]"]
     in_idx = 1
 
-    if len(scene_starts) > 1:
+    if chime_wav and os.path.exists(chime_wav):
+        a_cmd += ["-i", chime_wav]
+        a_filters.append(f"[{in_idx}:a]volume=0.18[chime]")
+        mix_labels.append("[chime]")
+        in_idx += 1
+
+    scene_starts = []
+    cur = 0.0
+    for d in scene_durs:
+        scene_starts.append(cur)
+        cur += d
+
+    if len(scene_starts) > 1 and whoosh_wav and os.path.exists(whoosh_wav):
         a_cmd += ["-i", whoosh_wav]
         w_idx = in_idx
         in_idx += 1
@@ -1700,11 +1957,12 @@ def build_video(script, out_path):
             a_filters.append(f"[w{j}]adelay={ms}:all=1,volume=0.22[ws{j}]")
             mix_labels.append(f"[ws{j}]")
 
-    if bg_music:
-        a_cmd += ["-stream_loop", "-1", "-i", bg_music]
+    if bgm_wav and os.path.exists(bgm_wav):
+        a_cmd += ["-stream_loop", "-1", "-i", bgm_wav]
         m_idx = in_idx
         in_idx += 1
-        a_filters.append(f"[{m_idx}:a]atrim=0:{t_cursor:.3f},volume=0.08[bgm]")
+        fade_out_st = max(total_dur - 0.5, 0.2)
+        a_filters.append(f"[{m_idx}:a]atrim=0:{total_dur:.3f},afade=t=in:d=0.4,afade=t=out:st={fade_out_st:.3f}:d=0.5,volume=0.10[bgm]")
         mix_labels.append("[bgm]")
 
     if len(mix_labels) > 1:
@@ -1715,25 +1973,23 @@ def build_video(script, out_path):
     else:
         a_filters.append("[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
 
-    a_cmd += ["-filter_complex", ";".join(a_filters), "-map", "[aout]", "-ar", "44100", "-ac", "1", final_audio]
+    a_cmd += ["-filter_complex", ";".join(a_filters), "-map", "[aout]", "-ar", "44100", "-ac", "1", out_wav]
     run(a_cmd)
 
-    # Top progress bar overlay (+ ASS subtitles for Hindi)
-    bar_png = f"{WORK}/bar.png"
-    bar_color = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT)
-    Image.new("RGBA", (W, 10), bar_color).save(bar_png)
 
-    v_filters = [f"[0:v][2:v]overlay=x='-W+W*t/{max(t_cursor, 0.5):.3f}':y=0[vbar]"]
-    if use_ass:
-        make_ass(all_ass_chunks, f"{WORK}/captions.ass")
-        v_filters.append(f"[vbar]ass={WORK}/captions.ass[vout]")
+def _mux_final_mp4(video_all_mp4, final_audio, bar_png, total_dur, ass_chunks, out_path, tag="yt"):
+    v_filters = [f"[0:v][2:v]overlay=x='-W+W*t/{max(total_dur, 0.5):.3f}':y=0[vbar]"]
+    if ass_chunks:
+        ass_path = f"{WORK}/captions_{tag}.ass"
+        make_ass(ass_chunks, ass_path)
+        v_filters.append(f"[vbar]ass={ass_path}[vout]")
         v_map = "[vout]"
     else:
         v_map = "[vbar]"
 
     run([
         "ffmpeg", "-y",
-        "-i", f"{WORK}/video_all.mp4",
+        "-i", video_all_mp4,
         "-i", final_audio,
         "-i", bar_png,
         "-filter_complex", ";".join(v_filters),
@@ -1745,5 +2001,127 @@ def build_video(script, out_path):
         "-movflags", "+faststart", "-shortest", out_path,
     ])
 
-    print(f"Built {out_path}: {probe(out_path):.1f}s, style={VIDEO_STYLE}, footage by {credits}")
+
+def _render_caption_overlays(words, speech_dur, use_ass, t_cursor, prefix):
+    """Build either ASS subtitle entries or per-word karaoke caption PNG overlays."""
+    if use_ass:
+        ass_entries = [(t_cursor + t0, t_cursor + t1, txt) for t0, t1, txt in group_word_chunks(words, speech_dur)]
+        return [], ass_entries
+    cap_overlays = []
+    events = build_karaoke_events(words, speech_dur)
+    for k, (t0, t1, tokens, act_idx, cidx) in enumerate(events):
+        cap_png = f"{WORK}/cap_{prefix}_{k}.png"
+        render_caption_card(tokens, cap_png, chunk_idx=cidx, active_idx=act_idx)
+        cap_overlays.append((t0, t1, cap_png))
+    return cap_overlays, []
+
+
+# ---------------- build ----------------
+
+def build_video(script, out_path, ig_out_path=None):
+    shutil.rmtree(WORK, ignore_errors=True)
+    os.makedirs(WORK)
+
+    used, credits = set(), []
+    total_scenes = len(script["scenes"])
+    use_ass = (LANG == "hi")
+
+    yt_display_texts = [
+        _cta_for_platform(sc["text"], "youtube") if i == total_scenes - 1 else sc["text"]
+        for i, sc in enumerate(script["scenes"])
+    ]
+    tts_texts = _to_devanagari_scenes(yt_display_texts)
+    audio_timings = synthesize_all_scenes(
+        [{"text": yt_display_texts[i]} for i in range(total_scenes)],
+        tts_texts,
+        WORK,
+    )
+
+    shared_segs, shared_wavs, shared_durs, all_ass_yt = [], [], [], []
+    yt_last_seg, yt_last_wav, yt_last_dur = None, None, 0.0
+    ig_last_seg, ig_last_wav, ig_last_dur, ig_last_ass = None, None, 0.0, []
+    t_cursor = 0.0
+
+    for i, sc in enumerate(script["scenes"]):
+        dur, speech_dur, words = audio_timings[i]
+        is_last = (i == total_scenes - 1)
+        vis_dur = dur if is_last else (dur + SCENE_XFADE_DUR)
+
+        clip_count = 2 if vis_dur >= SUBCLIP_MIN_DUR else 1
+        media_items, sc_credits = get_media_for_scene(sc["q"], used, f"{WORK}/raw{i}", count=clip_count, prefer_video_first=(i % 2 == 0))
+        for who in sc_credits:
+            if who not in credits:
+                credits.append(who)
+
+        hud_yt = f"{WORK}/hud{i}_yt.png"
+        seg_yt = f"{WORK}/v{i}_yt.mp4"
+        sc_yt = dict(sc, text=yt_display_texts[i])
+        cap_yt, ass_yt = _render_caption_overlays(words, speech_dur, use_ass, t_cursor, f"{i}_yt")
+        all_ass_yt.extend(ass_yt)
+        render_scene_hud(script, i, total_scenes, sc_yt, hud_yt, platform="youtube")
+        build_scene_video(media_items, vis_dur, hud_yt, cap_yt, seg_yt, i)
+
+        if is_last and ig_out_path and _LAST_LOCKED_PROVIDER:
+            ig_disp = _cta_for_platform(sc["text"], "instagram")
+            ig_speak = _cta_for_platform(tts_texts[i], "instagram")
+            ig_last_wav = f"{WORK}/s{i}_ig.wav"
+            dur_ig, speech_ig, words_ig = _synth_single_scene(
+                _LAST_LOCKED_PROVIDER, ig_disp, ig_speak, ig_last_wav, WORK, f"s{i}_ig"
+            )
+            hud_ig = f"{WORK}/hud{i}_ig.png"
+            ig_last_seg = f"{WORK}/v{i}_ig.mp4"
+            sc_ig = dict(sc, text=ig_disp)
+            cap_ig, ig_last_ass = _render_caption_overlays(words_ig, speech_ig, use_ass, t_cursor, f"{i}_ig")
+            render_scene_hud(script, i, total_scenes, sc_ig, hud_ig, platform="instagram")
+            build_scene_video(media_items, dur_ig, hud_ig, cap_ig, ig_last_seg, i)
+            ig_last_dur = dur_ig
+
+        for rp, _ in media_items:
+            if os.path.exists(rp):
+                os.remove(rp)
+
+        if not is_last:
+            shared_segs.append(seg_yt)
+            shared_wavs.append(f"{WORK}/s{i}.wav")
+            shared_durs.append(dur)
+        else:
+            yt_last_seg, yt_last_wav, yt_last_dur = seg_yt, f"{WORK}/s{i}.wav", dur
+
+        t_cursor += dur
+        time.sleep(1)
+
+    whoosh_wav = f"{WORK}/whoosh.wav"
+    chime_wav = f"{WORK}/chime.wav"
+    make_whoosh_wav(whoosh_wav)
+    make_hook_chime_wav(chime_wav)
+
+    ext_bgm = next((p for p in ("assets/bg_music.mp3", "assets/bg_music.wav") if os.path.exists(p)), None)
+    if ext_bgm:
+        bgm_wav = ext_bgm
+    else:
+        bgm_wav = f"{WORK}/bgm.wav"
+        make_bgm_wav(bgm_wav, max(t_cursor, ig_last_dur + sum(shared_durs)) + 0.5)
+
+    bar_png = f"{WORK}/bar.png"
+    bar_color = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT)
+    Image.new("RGBA", (W, 10), bar_color).save(bar_png)
+
+    # 1. Assemble & mux YouTube version ("Subscribe")
+    yt_durs = shared_durs + [yt_last_dur]
+    yt_tot = sum(yt_durs)
+    _assemble_scene_clips(shared_segs + [yt_last_seg], yt_durs, f"{WORK}/video_yt.mp4")
+    _build_master_audio(shared_wavs + [yt_last_wav], yt_durs, yt_tot, f"{WORK}/audio_yt.wav", WORK, whoosh_wav, chime_wav, bgm_wav, tag="yt")
+    _mux_final_mp4(f"{WORK}/video_yt.mp4", f"{WORK}/audio_yt.wav", bar_png, yt_tot, all_ass_yt, out_path, tag="yt")
+    print(f"Built YouTube {out_path}: {probe(out_path):.1f}s, style={VIDEO_STYLE}, footage by {credits}")
+
+    # 2. Assemble & mux Instagram version ("Follow") reusing scenes 0..N-2
+    if ig_out_path and ig_last_seg:
+        ig_durs = shared_durs + [ig_last_dur]
+        ig_tot = sum(ig_durs)
+        ass_prefix = [x for x in all_ass_yt if x[0] < sum(shared_durs)] + ig_last_ass if use_ass else []
+        _assemble_scene_clips(shared_segs + [ig_last_seg], ig_durs, f"{WORK}/video_ig.mp4")
+        _build_master_audio(shared_wavs + [ig_last_wav], ig_durs, ig_tot, f"{WORK}/audio_ig.wav", WORK, whoosh_wav, chime_wav, bgm_wav, tag="ig")
+        _mux_final_mp4(f"{WORK}/video_ig.mp4", f"{WORK}/audio_ig.wav", bar_png, ig_tot, ass_prefix, ig_out_path, tag="ig")
+        print(f"Built Instagram {ig_out_path}: {probe(ig_out_path):.1f}s, style={VIDEO_STYLE}")
+
     return credits
