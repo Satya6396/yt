@@ -146,7 +146,7 @@ def gemini_script(recent):
         "\"hashtags\": \"#shorts #facts #information\", "
         "\"takeaways\": [\"short 2-4 word bullet\", \"short 2-4 word bullet\", \"Follow for more facts\"], "
         "\"scenes\": [{\"text\": \"10-13 crisp words of narration\", "
-        "\"q\": \"2-4 word visual stock footage search query\", "
+        "\"q\": \"2-4 word concrete subject+setting stock search query (include main landmark/object name, never ambiguous adjectives like 'white')\", "
         "\"stat\": \"optional 2-3 word key number/fact badge or empty string\"}]} "
         "with exactly 6 scenes: scene 1 must be a scroll-stopping curiosity hook (under 13 words), "
         "scenes 2-5 deliver fast mind-blowing facts or context, and scene 6 ends with a memorable closing insight and call to follow. "
