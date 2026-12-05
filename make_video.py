@@ -224,7 +224,7 @@ def scene_heading(script, idx, total, scene):
 
 
 def infer_topic_tag(script):
-    """Derive a punchy uppercase topic pill label for the top header bar."""
+    """Derive a punchy uppercase topic pill label using whole-word matches (no substring false positives)."""
     explicit = (script.get("topic_tag") or "").strip()
     if explicit:
         return explicit.upper()[:18]
@@ -233,15 +233,18 @@ def infer_topic_tag(script):
         " ".join(str(t) for t in (script.get("tags") or [])),
     ]).lower()
     mapping = (
-        (("space", "planet", "venus", "saturn", "moon", "sun", "star", "universe", "nasa"), "SPACE FACT"),
-        (("ocean", "sea", "mariana", "shark", "octopus", "venice", "island", "water"), "OCEAN & EARTH"),
-        (("brain", "body", "science", "physics", "lightning", "honey", "berry", "botany"), "SCIENCE FACT"),
-        (("internet", "tech", "fiber", "ai", "car", "train", "bullet"), "TECH & DESIGN"),
-        (("history", "ancient", "egypt", "mandir", "temple", "taj", "fort", "jaipur", "sahara"), "HISTORY & WORLD"),
-        (("burj", "tower", "eiffel", "monaco", "maldives", "statue"), "WORLD RECORD"),
+        (("taj mahal", "monument", "wonder", "pyramid", "petra"), "WORLD WONDER"),
+        (("temple", "mandir", "angkor", "konark", "akshardham", "brihadeeswarar", "kailasa", "golden temple"), "HERITAGE FACT"),
+        (("history", "ancient", "egypt", "jaipur", "sahara", "statue of unity", "india"), "HISTORY & WORLD"),
+        (("space", "planet", "venus", "saturn", "moon", "sun", "star", "universe", "nasa", "neutron"), "SPACE FACT"),
+        (("ocean", "sea", "mariana", "shark", "octopus", "venice", "island", "maldives"), "OCEAN & EARTH"),
+        (("car", "cars", "bugatti", "ferrari", "lamborghini", "maruti", "nano", "shinkansen", "train", "bullet"), "AUTO & SPEED"),
+        (("cricket", "dhoni", "sachin", "cinema", "shah rukh", "rahman", "oscar", "music"), "ICON STORY"),
+        (("brain", "body", "science", "physics", "lightning", "honey", "berry", "botany", "eiffel"), "SCIENCE FACT"),
+        (("internet", "tech", "technology", "fiber", "ai", "cyber", "monaco", "burj"), "WORLD & TECH"),
     )
     for keys, label in mapping:
-        if any(k in blob for k in keys):
+        if any(re.search(rf"\b{re.escape(k)}\b", blob) for k in keys):
             return label
     return "GYAN FACT"
 
@@ -942,27 +945,87 @@ def download(url, path):
         shutil.copyfileobj(r, f)
 
 
-def _pexels_candidates(query, key, used, count):
+_AMBIGUOUS_SINGLE = {
+    "white", "black", "red", "blue", "green", "yellow", "golden", "pink", "dark", "deep",
+    "tall", "small", "big", "old", "new", "ancient", "modern", "vintage", "classic",
+    "first", "heavy", "fast", "hot", "cold", "real", "giant", "tiny", "huge", "high",
+    "Indian", "indian", "india", "world", "city", "car", "road", "night", "sunset", "sunrise",
+}
+_WINTER_NOISE = ("snow", "snowy", "snowfall", "winter", "blizzard", "glacier", "icicle", "ski", "snowing")
+_WINTER_ALLOWED = ("snow", "winter", "ice", "cold", "glacier", "arctic", "antarctica", "everest", "frost", "himalaya")
+_ART_NOISE = ("illustration", "vector", "cartoon", "clipart", "mockup", "template", "background pattern")
+_STATUE_NOISE = ("greek", "roman", "venus de", "cupid", "psyche", "nude", "kiss", "lover", "sculpture", "bust")
+
+
+def _extract_subject_anchor(context_text):
+    cl = (context_text or "").lower()
+    known = (
+        "taj mahal", "burj khalifa", "eiffel tower", "angkor wat", "statue of unity",
+        "golden temple", "konark sun temple", "brihadeeswarar temple", "kailasa temple",
+        "akshardham temple", "hawa mahal", "jaipur", "venice", "monaco", "maldives",
+        "maruti 800", "tata nano", "bugatti", "ferrari", "lamborghini", "shinkansen",
+        "mariana trench", "sahara desert", "neutron star",
+    )
+    for k in known:
+        if k in cl:
+            return k
+    return ""
+
+
+def _score_media_meta(query, meta_text, context_text=""):
+    """Score stock media candidate relevance; return < 0 to reject obvious mismatches."""
+    ml = (meta_text or "").lower()
+    ql = f"{query} {context_text}".lower()
+    if any(w in ml for w in _WINTER_NOISE) and not any(w in ql for w in _WINTER_ALLOWED):
+        return -999
+    if any(w in ml for w in _ART_NOISE):
+        return -500
+    if any(w in ml for w in _STATUE_NOISE) and not any(w in ql for w in ("statue", "sculpture", "murti", "greek", "roman")):
+        return -500
+    q_words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) >= 3 and w not in ("the", "and", "for", "with")]
+    score = sum(4 for w in q_words if w in ml)
+    anchor = _extract_subject_anchor(context_text)
+    if anchor:
+        if anchor in ml:
+            score += 10
+        elif "bridge" in ml and "bridge" not in anchor and "venice" not in ql and "train" not in ql:
+            return -300
+    return score
+
+
+def _pexels_candidates(query, key, used, count, context=""):
     picked = []
-    for q, portrait in ((query, True), (query, False), ("nature", True)):
+    anchor = _extract_subject_anchor(context)
+    attempts = [(query, True), (query, False)]
+    if anchor and anchor not in query.lower():
+        attempts.extend([(f"{anchor} {query}", False), (anchor, False)])
+    min_sc = 10 if anchor else 4
+    for q, portrait in attempts:
         try:
             vids = pexels_search(q, key, portrait)
         except Exception as e:
             print(f"Pexels search failed for '{q}': {e}")
             continue
-        fresh = [v for v in vids if ("px", v["id"]) not in used and best_pexels_file(v)]
-        pool = fresh or [v for v in vids if best_pexels_file(v)]
-        top = pool[:10]
-        random.shuffle(top)
-        pool = top + pool[10:]
-        for v in pool:
+        valid = []
+        for v in vids:
+            link = best_pexels_file(v)
+            if not link:
+                continue
+            sc = _score_media_meta(q, v.get("url") or "", context)
+            if sc < min_sc:
+                continue
+            valid.append((sc, v, link))
+        valid.sort(key=lambda x: x[0], reverse=True)
+        fresh = [x for x in valid if ("px", x[1]["id"]) not in used]
+        pool = fresh or valid
+        for sc, v, link in pool:
             if len(picked) >= count:
                 return picked
             uid = ("px", v["id"])
             if uid in used and fresh:
                 continue
             used.add(uid)
-            picked.append((best_pexels_file(v), (v.get("user") or {}).get("name", "")))
+            picked.append((link, (v.get("user") or {}).get("name", "")))
         if len(picked) >= count:
             return picked
     return picked
@@ -985,9 +1048,18 @@ def pixabay_file(hit):
     return None
 
 
-def _pixabay_candidates(query, key, used, count):
+def _pixabay_candidates(query, key, used, count, context=""):
     words = query.split()
-    attempts = [query, " ".join(words[:2]), words[0] if words else "", "nature"]
+    two_w = " ".join(words[:2])
+    attempts = [query]
+    if two_w and two_w not in attempts:
+        attempts.append(two_w)
+    anchor = _extract_subject_anchor(context)
+    if anchor and anchor not in query.lower():
+        attempts.extend([f"{anchor} {query}", anchor])
+    if words and words[0].lower() not in _AMBIGUOUS_SINGLE and len(words[0]) >= 4:
+        attempts.append(words[0])
+    min_sc = 10 if anchor else 4
     seen, picked = set(), []
     for q in attempts:
         if not q or q in seen:
@@ -998,21 +1070,26 @@ def _pixabay_candidates(query, key, used, count):
         except Exception as e:
             print(f"Pixabay search failed for '{q}': {e}")
             continue
-        hits = [h for h in hits if pixabay_file(h)]
-        fresh = [h for h in hits if ("pb", h["id"]) not in used] or hits
-        portrait = [h for h in fresh if pixabay_file(h)[2] > pixabay_file(h)[1]]
-        pool = portrait or fresh
-        top = pool[:10]
-        random.shuffle(top)
-        pool = top + pool[10:]
-        for h in pool:
+        valid = []
+        for h in hits:
+            pf = pixabay_file(h)
+            if not pf:
+                continue
+            sc = _score_media_meta(q, h.get("tags") or "", context)
+            if sc < min_sc:
+                continue
+            is_port = 1 if pf[2] > pf[1] else 0
+            valid.append((sc, is_port, h, pf[0]))
+        valid.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        fresh = [x for x in valid if ("pb", x[2]["id"]) not in used] or valid
+        for sc, _, h, link in fresh:
             if len(picked) >= count:
                 return picked
             uid = ("pb", h["id"])
-            if uid in used and any(("pb", x["id"]) not in used for x in pool):
+            if uid in used and any(("pb", x[2]["id"]) not in used for x in fresh):
                 continue
             used.add(uid)
-            picked.append((pixabay_file(h)[0], h.get("user", "")))
+            picked.append((link, h.get("user", "")))
         if len(picked) >= count:
             return picked
     return picked
@@ -1029,7 +1106,7 @@ def provider_name():
     return ", ".join(parts) or "Stock Media"
 
 
-def _pexels_photo_candidates(query, key, used, count):
+def _pexels_photo_candidates(query, key, used, count, context=""):
     picked = []
     params = {"query": query, "per_page": 15}
     url = "https://api.pexels.com/v1/search?" + urllib.parse.urlencode(params)
@@ -1040,23 +1117,31 @@ def _pexels_photo_candidates(query, key, used, count):
     except Exception as e:
         print(f"Pexels photo search failed for '{query}': {e}")
         return []
-    fresh = [p for p in photos if ("pxp", p["id"]) not in used and (p.get("src") or {}).get("large2x")]
-    pool = fresh or [p for p in photos if (p.get("src") or {}).get("large2x")]
-    for p in pool:
+    valid = []
+    for p in photos:
+        src = p.get("src") or {}
+        img_url = src.get("large2x") or src.get("large") or src.get("original")
+        if not img_url:
+            continue
+        sc = _score_media_meta(query, f"{p.get('alt') or ''} {p.get('url') or ''}", context)
+        if sc < 0:
+            continue
+        valid.append((sc, p, img_url))
+    valid.sort(key=lambda x: x[0], reverse=True)
+    fresh = [x for x in valid if ("pxp", x[1]["id"]) not in used]
+    pool = fresh or valid
+    for sc, p, img_url in pool:
         if len(picked) >= count:
             break
         uid = ("pxp", p["id"])
         if uid in used and fresh:
             continue
         used.add(uid)
-        src = p["src"]
-        img_url = src.get("large2x") or src.get("large") or src.get("original")
-        if img_url:
-            picked.append((img_url, p.get("photographer", ""), "photo"))
+        picked.append((img_url, p.get("photographer", ""), "photo", sc))
     return picked
 
 
-def _pixabay_photo_candidates(query, key, used, count):
+def _pixabay_photo_candidates(query, key, used, count, context=""):
     params = {
         "key": key,
         "q": query[:100],
@@ -1073,20 +1158,25 @@ def _pixabay_photo_candidates(query, key, used, count):
     except Exception as e:
         print(f"Pixabay photo search failed for '{query}': {e}")
         return []
-    hits = [
-        h for h in hits
-        if (h.get("largeImageURL") or h.get("webformatURL"))
-        and max(h.get("imageWidth") or 0, h.get("imageHeight") or 0) >= 700
-    ]
-    fresh = [h for h in hits if ("pbp", h["id"]) not in used] or hits
+    valid = []
+    for h in hits:
+        img_url = h.get("largeImageURL") or h.get("webformatURL")
+        if not img_url or max(h.get("imageWidth") or 0, h.get("imageHeight") or 0) < 700:
+            continue
+        sc = _score_media_meta(query, h.get("tags") or "", context)
+        if sc < 0:
+            continue
+        valid.append((sc, h, img_url))
+    valid.sort(key=lambda x: x[0], reverse=True)
+    fresh = [x for x in valid if ("pbp", x[1]["id"]) not in used] or valid
     picked = []
-    for h in fresh[:count]:
+    for sc, h, img_url in fresh[:count]:
         used.add(("pbp", h["id"]))
-        picked.append((h.get("largeImageURL") or h.get("webformatURL"), h.get("user", ""), "photo"))
+        picked.append((img_url, h.get("user", ""), "photo", sc))
     return picked
 
 
-def _wikimedia_photo_candidates(query, used, count):
+def _wikimedia_photo_candidates(query, used, count, context=""):
     """Free real-world landmark/temple/car/celebrity JPEG photos via Wikimedia Commons."""
     params = {
         "action": "query",
@@ -1109,10 +1199,8 @@ def _wikimedia_photo_candidates(query, used, count):
         return []
 
     skip_words = ("map", "logo", "icon", "flag", "diagram", "chart", "coat_of_arms", "emblem")
-    picked = []
+    valid = []
     for pid, page in pages.items():
-        if len(picked) >= count:
-            break
         if ("wm", pid) in used:
             continue
         title_l = (page.get("title") or "").lower()
@@ -1131,10 +1219,18 @@ def _wikimedia_photo_candidates(query, used, count):
         img_url = info.get("thumburl") or info.get("url")
         if not img_url:
             continue
-        used.add(("wm", pid))
         meta = info.get("extmetadata") or {}
+        desc = re.sub(r"<[^>]+>", "", (meta.get("ImageDescription") or {}).get("value", ""))
+        sc = _score_media_meta(query, f"{title_l} {desc[:250]}", context)
+        if sc < 0:
+            continue
         artist = re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", "")).strip()[:40]
-        picked.append((img_url, artist or "Wikimedia Commons", "photo"))
+        valid.append((sc, pid, img_url, artist or "Wikimedia Commons"))
+    valid.sort(key=lambda x: x[0], reverse=True)
+    picked = []
+    for sc, pid, img_url, artist in valid[:count]:
+        used.add(("wm", pid))
+        picked.append((img_url, artist, "photo", sc))
     return picked
 
 
@@ -1147,6 +1243,9 @@ def _normalize_photo(raw_path, clean_jpg):
 
 def _domain_fallback_query(query):
     ql = (query or "").lower()
+    anchor = _extract_subject_anchor(ql)
+    if anchor:
+        return anchor
     if any(k in ql for k in ("space", "planet", "venus", "saturn", "moon", "sun", "star", "supernova", "neutron", "pulsar")):
         return "deep space galaxy stars"
     if any(k in ql for k in ("ocean", "sea", "shark", "octopus", "mariana", "coral", "submarine")):
@@ -1156,36 +1255,49 @@ def _domain_fallback_query(query):
     return "cinematic landscape"
 
 
-def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=False):
-    """Fetch up to `count` real stock photos (and/or videos per MEDIA_MODE). Returns ([(path, kind)], credits)."""
+def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=False, context=""):
+    """Fetch up to `count` relevant stock photos/videos sorted by metadata match score."""
     px_key = (os.environ.get("PEXELS_API_KEY") or "").strip()
     pb_key = (os.environ.get("PIXABAY_API_KEY") or "").strip()
 
     candidates = []
     words = query.split()
-    queries = []
-    for q in (query, " ".join(words[:2]), words[0] if words else "", _domain_fallback_query(query)):
-        if q and q not in queries:
-            queries.append(q)
+    anchor = _extract_subject_anchor(context)
+    queries = [query]
+    if anchor and anchor not in query.lower():
+        queries.append(f"{anchor} {query}")
+        queries.append(anchor)
+    two_w = " ".join(words[:2])
+    if two_w and two_w.lower() not in _AMBIGUOUS_SINGLE and two_w not in queries:
+        queries.append(two_w)
+    if words and words[0].lower() not in _AMBIGUOUS_SINGLE and len(words[0]) >= 4 and words[0] not in queries:
+        queries.append(words[0])
+    fb = _domain_fallback_query(f"{query} {context}")
+    if fb and fb not in queries:
+        queries.append(fb)
 
     if MEDIA_MODE in ("photos", "hybrid"):
+        min_good = 10 if anchor else 4
         for q in queries:
-            if len(candidates) >= count:
+            good_cnt = sum(1 for c in candidates if c[3] >= min_good)
+            if good_cnt >= count and len(candidates) >= count:
                 break
             if pb_key:
-                candidates.extend(_pixabay_photo_candidates(q, pb_key, used, count - len(candidates)))
-            if len(candidates) < count and px_key:
-                candidates.extend(_pexels_photo_candidates(q, px_key, used, count - len(candidates)))
-            if len(candidates) < count:
-                candidates.extend(_wikimedia_photo_candidates(q, used, count - len(candidates)))
+                candidates.extend(_pixabay_photo_candidates(q, pb_key, used, count, context=context))
+            if px_key:
+                candidates.extend(_pexels_photo_candidates(q, px_key, used, count, context=context))
+            if len([c for c in candidates if c[3] >= min_good]) < count:
+                candidates.extend(_wikimedia_photo_candidates(q, used, count, context=context))
+        candidates.sort(key=lambda x: x[3], reverse=True)
+        candidates = [(u, w, k) for (u, w, k, _sc) in candidates[:count]]
 
     if (MEDIA_MODE == "videos" or (MEDIA_MODE == "hybrid" and (len(candidates) < count or count >= 2))) and (px_key or pb_key):
         need = count if MEDIA_MODE == "videos" else max(1, count - len(candidates))
         v_cands = []
         if px_key:
-            v_cands.extend((u, w, "video") for u, w in _pexels_candidates(query, px_key, used, need))
+            v_cands.extend((u, w, "video") for u, w in _pexels_candidates(query, px_key, used, need, context=context))
         if len(v_cands) < need and pb_key:
-            v_cands.extend((u, w, "video") for u, w in _pixabay_candidates(query, pb_key, used, need - len(v_cands)))
+            v_cands.extend((u, w, "video") for u, w in _pixabay_candidates(query, pb_key, used, need - len(v_cands), context=context))
         if MEDIA_MODE == "hybrid" and v_cands and candidates:
             candidates = [v_cands[0], candidates[0]] if prefer_video_first else [candidates[0], v_cands[0]]
         else:
@@ -2065,7 +2177,11 @@ def build_video(script, out_path, ig_out_path=None):
         vis_dur = dur if is_last else (dur + SCENE_XFADE_DUR)
 
         clip_count = 2 if vis_dur >= SUBCLIP_MIN_DUR else 1
-        media_items, sc_credits = get_media_for_scene(sc["q"], used, f"{WORK}/raw{i}", count=clip_count, prefer_video_first=(i % 2 == 0))
+        media_context = f"{script.get('title', '')} {' '.join(str(t) for t in (script.get('tags') or []))}"
+        media_items, sc_credits = get_media_for_scene(
+            sc["q"], used, f"{WORK}/raw{i}",
+            count=clip_count, prefer_video_first=(i % 2 == 0), context=media_context,
+        )
         for who in sc_credits:
             if who not in credits:
                 credits.append(who)
