@@ -134,22 +134,29 @@ def gemini_script(recent):
         "hinglish": "Hinglish (Hindi written in English/Roman letters, as people speak in India)",
     }.get(LANG, "English")
     prompt = (
-        f"Write a script for a punchy 32-38 second YouTube Short about {NICHE}. "
+        f"Write a deeply researched, high-retention script for a 50-56 second YouTube Short / Reel about {NICHE}. "
         f"Write the title, hook, description, takeaways and narration in {language}, "
-        "but keep the footage search query \"q\" and numeric \"stat\" badge in English. "
-        "Share accurate, fascinating, well-verified real-world facts and information only; never invent fake statistics. "
+        "but keep the footage search query \"q\", short \"topic_tag\", and numeric \"stat\" badge in English. "
+        "Share accurate, rare, surprising real-world facts explaining HOW and WHY things work — never invent fake statistics. "
+        "Hook & pacing rules:\n"
+        "- NEVER start scene 1 with clichés like 'Kya aap jaante ho', 'Did you know', or 'Imagine karo'. "
+        "Start immediately with a shocking paradox, bold contrast, or mystery that hooks viewers in 2 seconds.\n"
+        "- Avoid shallow 1-line trivia: give 4-5 layered insights with mechanism/context and curiosity bridges ('Par asli twist yahan hai...', 'Iske peeche ka asli science...').\n"
+        "- Give each scene a crisp 2-4 word 'heading' so on-screen titles never get cut off.\n"
         "Reply as JSON: {"
         "\"title\": \"max 60 chars\", "
         "\"hook\": \"punchy 2-4 word on-screen hook\", "
+        "\"topic_tag\": \"2 word uppercase tag like SPACE FACT or WORLD WONDER\", "
         "\"description\": \"1-2 sentences\", "
         "\"tags\": [\"facts\", \"information\", \"knowledge\", \"shorts\"], "
         "\"hashtags\": \"#shorts #facts #information\", "
         "\"takeaways\": [\"short 2-4 word bullet\", \"short 2-4 word bullet\", \"Follow for more facts\"], "
-        "\"scenes\": [{\"text\": \"10-13 crisp words of narration\", "
+        "\"scenes\": [{\"text\": \"21-25 rich, well-researched words of narration (total 135-150 words across 6 scenes)\", "
+        "\"heading\": \"2-4 word clean scene title\", "
         "\"q\": \"2-4 word concrete subject+setting stock search query (include main landmark/object name, never ambiguous adjectives like 'white')\", "
         "\"stat\": \"optional 2-3 word key number/fact badge or empty string\"}]} "
-        "with exactly 6 scenes: scene 1 must be a scroll-stopping curiosity hook (under 13 words), "
-        "scenes 2-5 deliver fast mind-blowing facts or context, and scene 6 ends with a memorable closing insight and call to follow. "
+        "with exactly 6 scenes: scene 1 is a scroll-stopping curiosity hook (~18-22 words), "
+        "scenes 2-5 deliver deep, surprising, well-researched insights (~23-26 words each), and scene 6 delivers the final twist + question + 'follow karo'. "
         f"Do not repeat these titles: {recent}."
     )
     schema = {
@@ -157,6 +164,7 @@ def gemini_script(recent):
         "properties": {
             "title": {"type": "STRING"},
             "hook": {"type": "STRING"},
+            "topic_tag": {"type": "STRING"},
             "description": {"type": "STRING"},
             "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
             "hashtags": {"type": "STRING"},
@@ -167,6 +175,7 @@ def gemini_script(recent):
                     "type": "OBJECT",
                     "properties": {
                         "text": {"type": "STRING"},
+                        "heading": {"type": "STRING"},
                         "q": {"type": "STRING"},
                         "stat": {"type": "STRING"},
                     },

@@ -1299,7 +1299,7 @@ def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=Fal
         if len(v_cands) < need and pb_key:
             v_cands.extend((u, w, "video") for u, w in _pixabay_candidates(query, pb_key, used, need - len(v_cands), context=context))
         if MEDIA_MODE == "hybrid" and v_cands and candidates:
-            candidates = [v_cands[0], candidates[0]] if prefer_video_first else [candidates[0], v_cands[0]]
+            candidates = ([v_cands[0]] + candidates) if prefer_video_first else (candidates[:1] + v_cands[:1] + candidates[1:])
         else:
             candidates.extend(v_cands)
 
@@ -1941,40 +1941,36 @@ def _clip_filter(w, h, dur, zoom_in=True, is_photo=False, motion=None):
 
 
 def build_scene_video(media_items, dur, hud_png, cap_overlays, out_mp4, idx):
-    """Assemble motion photos/clips (1 or 2 sub-cuts with varied pan/zoom) + HUD matte + caption cards."""
+    """Assemble 1-3 motion photos/clips with varied pan/zoom + HUD matte + caption cards."""
     is_framed = VIDEO_STYLE in FRAMED_STYLES
     vw, vh = (CARD_W, CARD_H) if is_framed else (W, H)
     vx, vy = (CARD_X, CARD_Y) if is_framed else (0, 0)
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left")
-    sub_tr = ("smoothleft", "fade", "smoothup", "wipeleft")[idx % 4]
+    sub_transitions = ("smoothleft", "fade", "smoothup", "wipeleft")
 
+    n_cuts = 3 if (len(media_items) >= 3 and dur >= 6.8) else (2 if (len(media_items) >= 2 and dur >= SUBCLIP_MIN_DUR) else 1)
+    seg_d = (dur + (n_cuts - 1) * XFADE_DUR) / n_cuts
     cmd = ["ffmpeg", "-y"]
-    if len(media_items) >= 2 and dur >= SUBCLIP_MIN_DUR:
-        d1 = dur / 2.0 + XFADE_DUR / 2.0
-        d2 = dur - d1 + XFADE_DUR
-        (p0, k0), (p1, k1) = media_items[0], media_items[1]
-        for p, k, d in ((p0, k0, d1), (p1, k1, d2)):
-            if k == "photo":
-                cmd += ["-i", p]
-            else:
-                cmd += ["-stream_loop", "-1", "-t", f"{d:.3f}", "-i", p]
-        m0 = motions[(idx * 2) % len(motions)]
-        m1 = motions[(idx * 2 + 1) % len(motions)]
-        f_parts = [
-            f"[0:v]{_clip_filter(vw, vh, d1, is_photo=(k0 == 'photo'), motion=m0)},trim=duration={d1:.3f},setpts=PTS-STARTPTS[c0]",
-            f"[1:v]{_clip_filter(vw, vh, d2, is_photo=(k1 == 'photo'), motion=m1)},trim=duration={d2:.3f},setpts=PTS-STARTPTS[c1]",
-            f"[c0][c1]xfade=transition={sub_tr}:duration={XFADE_DUR:.2f}:offset={d1 - XFADE_DUR:.3f}[vid]",
-        ]
-        next_idx = 2
-    else:
-        p0, k0 = media_items[0]
-        if k0 == "photo":
-            cmd += ["-i", p0]
+    f_parts = []
+    for ci in range(n_cuts):
+        p, k = media_items[ci]
+        if k == "photo":
+            cmd += ["-i", p]
         else:
-            cmd += ["-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", p0]
-        m0 = motions[idx % len(motions)]
-        f_parts = [f"[0:v]{_clip_filter(vw, vh, dur, is_photo=(k0 == 'photo'), motion=m0)},trim=duration={dur:.3f},setpts=PTS-STARTPTS[vid]"]
-        next_idx = 1
+            cmd += ["-stream_loop", "-1", "-t", f"{seg_d:.3f}", "-i", p]
+        mot = motions[(idx * 3 + ci) % len(motions)]
+        out_lbl = "[vid]" if n_cuts == 1 else f"[c{ci}]"
+        f_parts.append(f"[{ci}:v]{_clip_filter(vw, vh, seg_d, is_photo=(k == 'photo'), motion=mot)},trim=duration={seg_d:.3f},setpts=PTS-STARTPTS{out_lbl}")
+    if n_cuts > 1:
+        cur_v, t_acc = "[c0]", seg_d
+        for ci in range(1, n_cuts):
+            off = t_acc - XFADE_DUR
+            tr = sub_transitions[(idx + ci) % len(sub_transitions)]
+            out_v = "[vid]" if ci == n_cuts - 1 else f"[vxf{ci}]"
+            f_parts.append(f"{cur_v}[c{ci}]xfade=transition={tr}:duration={XFADE_DUR:.2f}:offset={off:.3f}{out_v}")
+            cur_v = out_v
+            t_acc = off + seg_d
+    next_idx = n_cuts
 
     if is_framed:
         bg_hex = "0x0B1120" if VIDEO_STYLE == "modern" else ("0x1A2621" if VIDEO_STYLE == "chalkboard" else ("0xFAF6EB" if VIDEO_STYLE == "sketch" else "0xF5F1E6"))
@@ -2176,7 +2172,7 @@ def build_video(script, out_path, ig_out_path=None):
         is_last = (i == total_scenes - 1)
         vis_dur = dur if is_last else (dur + SCENE_XFADE_DUR)
 
-        clip_count = 2 if vis_dur >= SUBCLIP_MIN_DUR else 1
+        clip_count = 3 if vis_dur >= 6.8 else (2 if vis_dur >= SUBCLIP_MIN_DUR else 1)
         media_context = f"{script.get('title', '')} {' '.join(str(t) for t in (script.get('tags') or []))}"
         media_items, sc_credits = get_media_for_scene(
             sc["q"], used, f"{WORK}/raw{i}",
