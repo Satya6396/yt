@@ -30,7 +30,7 @@ jobs:
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
           VIDEO_LANG: hinglish    # hinglish, hi (Hindi) or en (English)
-          TTS_PROVIDER: auto      # auto (elevenlabs Indian -> gemini -> edge), or force: elevenlabs, gemini, edge
+          TTS_PROVIDER: edge_first   # edge_first (hi-IN-MadhurNeural -> gemini -> elevenlabs -> gtts) or auto/single provider
           TTS_VOICE: hi-IN-MadhurNeural   # edge-tts fallback voice (or hi-IN-SwaraNeural)
           ELEVENLABS_MODEL: eleven_multilingual_v2   # best natural Hindi/Hinglish quality (or eleven_flash_v2_5 for 2x quota)
           VIDEO_STYLE: editorial  # editorial, modern, chalkboard, sketch, or full
