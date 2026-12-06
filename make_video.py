@@ -26,7 +26,7 @@ DEFAULT_VOICES = {
     "hinglish": "hi-IN-MadhurNeural",   # native Hindi male; or hi-IN-SwaraNeural (female)
 }
 VOICE = os.environ.get("TTS_VOICE") or DEFAULT_VOICES.get(LANG, "hi-IN-MadhurNeural")
-TTS_PROVIDER = (os.environ.get("TTS_PROVIDER") or "auto").strip().lower()  # "auto", "elevenlabs", "gemini", "edge", "gtts"
+TTS_PROVIDER = (os.environ.get("TTS_PROVIDER") or "edge_first").strip().lower()  # "edge_first", "auto", comma list, or single provider
 GEMINI_TTS_VOICE = os.environ.get("GEMINI_TTS_VOICE") or ("Kore" if LANG == "hi" else "Puck")
 TTS_RATE = os.environ.get("TTS_RATE") or "+3%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
@@ -887,18 +887,46 @@ def _synth_single_scene(provider, display_text, speak_text, out_wav, work_dir, t
                 os.remove(p)
 
 
+def _resolve_tts_providers():
+    """Return ordered list of TTS providers to try for a single-voice lock."""
+    valid = ("elevenlabs", "gemini", "edge", "gtts")
+    has_el = bool((os.environ.get("ELEVENLABS_API_KEY") or "").strip())
+    has_gem = bool((os.environ.get("GEMINI_API_KEY") or "").strip())
+    if "," in TTS_PROVIDER:
+        out = []
+        for p in TTS_PROVIDER.split(","):
+            p = p.strip()
+            if p not in valid or p in out:
+                continue
+            if p == "elevenlabs" and not has_el:
+                continue
+            if p == "gemini" and not has_gem:
+                continue
+            out.append(p)
+        return out or ["edge", "gtts"]
+    if TTS_PROVIDER in valid:
+        return [TTS_PROVIDER]
+    if TTS_PROVIDER == "edge_first":
+        providers = ["edge"]
+        if has_gem:
+            providers.append("gemini")
+        if has_el:
+            providers.append("elevenlabs")
+        providers.append("gtts")
+        return providers
+    providers = []
+    if has_el:
+        providers.append("elevenlabs")
+    if has_gem:
+        providers.append("gemini")
+    providers.extend(["edge", "gtts"])
+    return providers
+
+
 def synthesize_all_scenes(scenes, tts_texts, work_dir):
     """Guarantee every scene in the video uses the SAME voice provider (no mid-video voice switches)."""
     global _LAST_LOCKED_PROVIDER
-    if TTS_PROVIDER in ("elevenlabs", "gemini", "edge", "gtts"):
-        providers = [TTS_PROVIDER]
-    else:
-        providers = []
-        if (os.environ.get("ELEVENLABS_API_KEY") or "").strip():
-            providers.append("elevenlabs")
-        if (os.environ.get("GEMINI_API_KEY") or "").strip():
-            providers.append("gemini")
-        providers.extend(["edge", "gtts"])
+    providers = _resolve_tts_providers()
 
     for provider in providers:
         results = []
