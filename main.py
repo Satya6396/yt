@@ -375,6 +375,32 @@ def update_rss_feed(video_url, guid, file_size=0, caption_path="work/ig_caption.
     return feed_path
 
 
+VALID_YT_CATEGORIES = {
+    "1", "2", "10", "15", "17", "19", "20", "22", "23", "24", "25", "26", "27", "28", "29"
+}
+
+
+def resolve_youtube_category_id(raw):
+    """Map numeric or human-readable script category labels to a valid YouTube categoryId."""
+    val = str(raw or "").strip()
+    if val in VALID_YT_CATEGORIES:
+        return val
+    low = val.lower()
+    if any(k in low for k in ("auto", "car", "vehicle", "supercar", "hypercar")):
+        return "2"   # Autos & Vehicles
+    if any(k in low for k in ("music", "song", "composer")):
+        return "10"  # Music
+    if any(k in low for k in ("sport", "cricket", "football", "athlete")):
+        return "17"  # Sports
+    if any(k in low for k in ("travel", "city", "cities", "place", "geography")):
+        return "19"  # Travel & Events
+    if any(k in low for k in ("bollywood", "entertain", "film", "cinema", "celebrity")):
+        return "24"  # Entertainment
+    if any(k in low for k in ("space", "science", "physics", "tech", "astrophysics", "biology", "botany", "weather", "engineering", "biomimicry")):
+        return "28"  # Science & Technology
+    return "27"      # Education (safe default)
+
+
 def main():
     if "--test-gemini" in sys.argv:
         state = load_state()
@@ -427,7 +453,7 @@ def main():
             "title": title,
             "description": description[:4900],
             "tags": script.get("tags", ["facts", "information", "amazing facts", "knowledge", "shorts"]),
-            "categoryId": str(script.get("category", "27")),  # 27 Education, 19 Travel, 2 Autos, 24 Entertainment
+            "categoryId": resolve_youtube_category_id(script.get("category", "27")),  # 27 Education, 28 Sci/Tech, 19 Travel, 2 Autos, 24 Ent
         },
         "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False},
     }
