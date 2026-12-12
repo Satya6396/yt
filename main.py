@@ -153,7 +153,7 @@ def gemini_script(recent):
         "\"takeaways\": [\"short 2-4 word bullet\", \"short 2-4 word bullet\", \"Follow for more facts\"], "
         "\"scenes\": [{\"text\": \"21-25 rich, well-researched words of narration (total 135-150 words across 6 scenes)\", "
         "\"heading\": \"2-4 word clean scene title\", "
-        "\"q\": \"2-4 word concrete subject+setting stock search query (include main landmark/object name, never ambiguous adjectives like 'white')\", "
+        "\"q\": \"2-3 word concrete visual stock search query (exact physical object/landmark like 'honeycomb honey jar' or 'taj mahal agra', NEVER abstract words like 'strategy', 'comparison', or single adjectives like 'white')\", "
         "\"stat\": \"optional 2-3 word key number/fact badge or empty string\"}]} "
         "with exactly 6 scenes: scene 1 is a scroll-stopping curiosity hook (~18-22 words), "
         "scenes 2-5 deliver deep, surprising, well-researched insights (~23-26 words each), and scene 6 delivers the final twist + question + 'follow karo'. "

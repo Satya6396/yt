@@ -26,7 +26,7 @@ DEFAULT_VOICES = {
     "hinglish": "hi-IN-MadhurNeural",   # native Hindi male; or hi-IN-SwaraNeural (female)
 }
 VOICE = os.environ.get("TTS_VOICE") or DEFAULT_VOICES.get(LANG, "hi-IN-MadhurNeural")
-TTS_PROVIDER = (os.environ.get("TTS_PROVIDER") or "edge_first").strip().lower()  # "edge_first", "auto", comma list, or single provider
+TTS_PROVIDER = (os.environ.get("TTS_PROVIDER") or "gemini_first").strip().lower()  # "gemini_first", "edge_first", "auto", comma list, or single provider
 GEMINI_TTS_VOICE = os.environ.get("GEMINI_TTS_VOICE") or ("Kore" if LANG == "hi" else "Puck")
 TTS_RATE = os.environ.get("TTS_RATE") or "+3%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
@@ -261,15 +261,32 @@ def _cta_for_platform(text, platform="youtube"):
     return out
 
 
+def _fit_takeaway_words(text, max_chars=38):
+    t = (text or "").strip()
+    if len(t) <= max_chars:
+        return t
+    words, out = t.split(), []
+    for w in words:
+        cand = " ".join(out + [w])
+        if len(cand) > max_chars and out:
+            break
+        out.append(w)
+    return " ".join(out)[:max_chars]
+
+
 def _takeaways_for_platform(items, platform="youtube"):
-    res = [_cta_for_platform(str(it), platform)[:28] for it in items[:3]]
     cta_line = f"Subscribe {CHANNEL_NAME}" if platform == "youtube" else f"Follow {CHANNEL_NAME}"
-    if res:
-        if any(k in res[-1].lower() for k in ("follow", "subscribe")):
-            res[-1] = cta_line[:28]
-        elif len(res) < 3:
-            res.append(cta_line[:28])
-    return res or [cta_line[:28]]
+    res = []
+    for idx_it, raw_it in enumerate(items[:3]):
+        full = _cta_for_platform(str(raw_it), platform)
+        if idx_it == len(items[:3]) - 1 and any(k in str(raw_it).lower() for k in ("follow", "subscribe", "फॉलो", "सब्सक्राइब")):
+            res.append(_fit_takeaway_words(cta_line, 38))
+        else:
+            res.append(_fit_takeaway_words(full, 38))
+    if res and not any(k in res[-1].lower() for k in ("follow", "subscribe")):
+        if len(res) < 3:
+            res.append(_fit_takeaway_words(cta_line, 38))
+    return res or [_fit_takeaway_words(cta_line, 38)]
 
 
 # ---------------- voice & word boundaries ----------------
@@ -704,17 +721,159 @@ def _elevenlabs_tts(text, out_mp3):
     return None
 
 
+_GEMINI_VOICE_CACHE = None
+_GEMINI_VOICE_LOOKED_UP = False
+
+
+def _discover_or_design_gemini_hindi_voice(key):
+    """Find or create a consistent native Indian Hindi (hi-IN) voice for Gemini 3.8 TTS."""
+    global _GEMINI_VOICE_CACHE, _GEMINI_VOICE_LOOKED_UP
+    explicit = (os.environ.get("GEMINI_TTS_VOICE") or "").strip()
+    if explicit:
+        return explicit
+    if LANG not in ("hi", "hinglish"):
+        return GEMINI_TTS_VOICE
+    if _GEMINI_VOICE_LOOKED_UP:
+        return _GEMINI_VOICE_CACHE or GEMINI_TTS_VOICE
+    _GEMINI_VOICE_LOOKED_UP = True
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+
+    for vtype in ("prompted", "prebuilt"):
+        try:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/voices"
+                f"?language_code=hi-IN&type={vtype}&page_size=20"
+            )
+            with http_open(urllib.request.Request(url, headers={"x-goog-api-key": key}), timeout=30, tries=2) as r:
+                voices = json.load(r).get("voices") or []
+            if voices:
+                preferred = next(
+                    (
+                        v for v in voices
+                        if "gyan bites" in (v.get("display_name") or "").lower()
+                        or (v.get("gender") or "").lower() == "male"
+                    ),
+                    voices[0],
+                )
+                vid = preferred.get("id")
+                if vid:
+                    _GEMINI_VOICE_CACHE = vid
+                    print(f"Using Gemini {vtype} Hindi voice: {preferred.get('display_name', vid)} ({vid})")
+                    return vid
+        except Exception:
+            pass
+
+    try:
+        create_body = {
+            "store": True,
+            "voice": {
+                "model": "gemini-3.8-flash-tts",
+                "type": "prompted",
+                "display_name": "Gyan Bites Hindi Narrator",
+                "gender": "male",
+                "language_code": "hi-IN",
+                "prompted": {
+                    "input": (
+                        "A warm, energetic Indian Hindi male storyteller in his late 20s "
+                        "with a natural Delhi-Mumbai Indian accent, crisp pronunciation, "
+                        "and engaging YouTube Shorts narration pacing."
+                    )
+                },
+            },
+        }
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/voices",
+            data=json.dumps(create_body).encode("utf-8"),
+            headers=headers,
+        )
+        with http_open(req, timeout=45, tries=2) as r:
+            created = json.load(r)
+        vid = created.get("id") or (created.get("voice") or {}).get("id")
+        if vid:
+            _GEMINI_VOICE_CACHE = vid
+            print(f"Designed Gemini native Hindi voice: Gyan Bites Hindi Narrator ({vid})")
+            return vid
+    except Exception as e:
+        print(f"Gemini Voice Design skipped ({e}); using prebuilt voice {GEMINI_TTS_VOICE}")
+    return GEMINI_TTS_VOICE
+
+
+def _write_gemini_audio(audio_bytes, mime, out_wav):
+    """Write RIFF WAV directly (Gemini 3.8+) or wrap raw PCM L16 bytes in a WAV container."""
+    if audio_bytes[:4] == b"RIFF":
+        with open(out_wav, "wb") as wf:
+            wf.write(audio_bytes)
+        return
+    m_rate = re.search(r"rate=(\d+)", mime or "")
+    rate_hz = int(m_rate.group(1)) if m_rate else 24000
+    with wave.open(out_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate_hz)
+        wf.writeframes(audio_bytes)
+
+
 def _gemini_tts(text, out_wav):
-    """Synthesize natural Indian/Hindi voiceover via Gemini native TTS (PCM 24kHz -> WAV)."""
+    """Synthesize natural Indian/Hindi voiceover via Gemini 3.8 TTS (or 2.5 fallback)."""
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY not set")
     speak_text = _normalize_tts_line(text)
-    style_hint = (
-        "Read this YouTube Shorts narration in a warm, energetic Indian Hindi storyteller tone with crisp pronunciation:\n"
+    style_desc = (
+        "warm, energetic Indian Hindi storyteller tone, crisp pronunciation, natural pacing"
         if LANG in ("hi", "hinglish") else
-        "Read this YouTube Shorts narration in a crisp, energetic storyteller tone:\n"
+        "crisp, energetic documentary storyteller tone"
     )
+
+    # 1. Modern Gemini 3.8 TTS via Interactions API (supports native hi-IN Voice Design + speech_metadata)
+    voice_38 = _discover_or_design_gemini_hindi_voice(key)
+    for model_38 in ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"):
+        inter_payload = {
+            "model": model_38,
+            "input": [{
+                "type": "user_input",
+                "content": [{
+                    "type": "text",
+                    "text": speak_text,
+                    "annotations": [{"type": "speech_metadata", "style": style_desc}],
+                }],
+            }],
+            "response_format": {"type": "audio"},
+            "generation_config": {"speech_config": [{"voice": voice_38}]},
+        }
+        req38 = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            data=json.dumps(inter_payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        )
+        try:
+            with http_open(req38, timeout=60, tries=2) as r:
+                idata = json.load(r)
+            audio_part = None
+            for step in idata.get("steps") or []:
+                if step.get("type") == "model_output":
+                    for c in step.get("content") or []:
+                        if c.get("type") == "audio" and c.get("data"):
+                            audio_part = c
+            if not audio_part:
+                raise RuntimeError(f"Gemini TTS ({model_38}) returned no audio data")
+            _write_gemini_audio(
+                base64.b64decode(audio_part["data"]),
+                audio_part.get("mime_type") or "",
+                out_wav,
+            )
+            return []
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:200]
+            print(f"Gemini 3.8 TTS skipped ({model_38}): HTTP {e.code} {body}")
+            if e.code in (400, 403, 404, 429):
+                continue
+            break
+        except Exception as e:
+            print(f"Gemini 3.8 TTS skipped ({model_38}): {e}")
+
+    # 2. Classic generateContent fallback (gemini-2.5-flash-preview-tts / discovered TTS models)
+    style_hint = f"Read this YouTube Shorts narration in a {style_desc}:\n"
     payload = {
         "contents": [{"parts": [{"text": style_hint + speak_text}]}],
         "generationConfig": {
@@ -747,15 +906,11 @@ def _gemini_tts(text, out_wav):
             inline = next((p.get("inlineData") or p.get("inline_data") for p in parts if p.get("inlineData") or p.get("inline_data")), None)
             if not inline or not inline.get("data"):
                 raise RuntimeError(f"Gemini TTS ({model}) returned no audio data")
-            pcm_bytes = base64.b64decode(inline["data"])
-            mime = inline.get("mimeType") or inline.get("mime_type") or ""
-            m_rate = re.search(r"rate=(\d+)", mime)
-            rate_hz = int(m_rate.group(1)) if m_rate else 24000
-            with wave.open(out_wav, "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(rate_hz)
-                wf.writeframes(pcm_bytes)
+            _write_gemini_audio(
+                base64.b64decode(inline["data"]),
+                inline.get("mimeType") or inline.get("mime_type") or "",
+                out_wav,
+            )
             return []
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:200]
@@ -906,6 +1061,15 @@ def _resolve_tts_providers():
         return out or ["edge", "gtts"]
     if TTS_PROVIDER in valid:
         return [TTS_PROVIDER]
+    if TTS_PROVIDER == "gemini_first":
+        providers = []
+        if has_gem:
+            providers.append("gemini")
+        providers.append("edge")
+        if has_el:
+            providers.append("elevenlabs")
+        providers.append("gtts")
+        return providers
     if TTS_PROVIDER == "edge_first":
         providers = ["edge"]
         if has_gem:
@@ -977,27 +1141,91 @@ _AMBIGUOUS_SINGLE = {
     "white", "black", "red", "blue", "green", "yellow", "golden", "pink", "dark", "deep",
     "tall", "small", "big", "old", "new", "ancient", "modern", "vintage", "classic",
     "first", "heavy", "fast", "hot", "cold", "real", "giant", "tiny", "huge", "high",
-    "Indian", "indian", "india", "world", "city", "car", "road", "night", "sunset", "sunrise",
+    "indian", "india", "world", "city", "car", "road", "night", "sunset", "sunrise",
+    "solar", "metal", "mount", "rock", "iron", "glass", "steel", "stone", "light",
+    "power", "industrial", "creative", "happy", "peaceful", "dramatic", "colorful",
+}
+_MODIFIER_WORDS = _AMBIGUOUS_SINGLE | {
+    "lights", "glowing", "bright", "orange", "aerial", "closeup", "wide", "view",
+    "macro", "slow", "large", "historic", "traditional", "sky", "clouds", "rain",
+    "fire", "smoke", "crowd", "street", "building", "architecture", "structure",
+    "luxury", "beautiful", "amazing", "fresh", "natural", "comparison", "system",
+    "strategy", "marketing", "business", "inspirational", "journey", "story",
+    "section", "cross", "glory", "working", "person", "people", "table", "room",
 }
 _WINTER_NOISE = ("snow", "snowy", "snowfall", "winter", "blizzard", "glacier", "icicle", "ski", "snowing")
 _WINTER_ALLOWED = ("snow", "winter", "ice", "cold", "glacier", "arctic", "antarctica", "everest", "frost", "himalaya")
 _ART_NOISE = ("illustration", "vector", "cartoon", "clipart", "mockup", "template", "background pattern")
-_STATUE_NOISE = ("greek", "roman", "venus de", "cupid", "psyche", "nude", "kiss", "lover", "sculpture", "bust")
+_STATUE_NOISE = ("greek", "roman", "venus de", "cupid", "psyche", "nude", "kiss", "lover", "sculpture", "bust", "aphrodite")
+_SPACE_NOISE = ("solar panel", "photovoltaic", "rooftop", "fashion", "bikini", "makeup", "jewelry", "model")
+_AUTO_NOISE = ("office meeting", "handshake", "presentation", "conference", "laptop", "whiteboard")
+_HONEY_NOISE = ("coffee", "latte", "espresso", "cappuccino", "tea cup", "beer", "wine", "skincare", "serum", "lotion")
 
 
 def _extract_subject_anchor(context_text):
     cl = (context_text or "").lower()
     known = (
-        "taj mahal", "burj khalifa", "eiffel tower", "angkor wat", "statue of unity",
-        "golden temple", "konark sun temple", "brihadeeswarar temple", "kailasa temple",
-        "akshardham temple", "hawa mahal", "jaipur", "venice", "monaco", "maldives",
-        "maruti 800", "tata nano", "bugatti", "ferrari", "lamborghini", "shinkansen",
-        "mariana trench", "sahara desert", "neutron star",
+        ("taj mahal", "taj mahal"),
+        ("burj khalifa", "burj khalifa"),
+        ("eiffel tower", "eiffel tower"),
+        ("angkor wat", "angkor wat"),
+        ("statue of unity", "statue of unity"),
+        ("golden temple", "golden temple"),
+        ("harmandir", "golden temple"),
+        ("konark", "konark sun temple"),
+        ("brihadeeswar", "brihadeeswara temple"),
+        ("thanjavur", "brihadeeswara temple"),
+        ("kailasa", "kailasa temple ellora"),
+        ("ellora", "kailasa temple ellora"),
+        ("akshardham", "akshardham temple delhi"),
+        ("hawa mahal", "hawa mahal jaipur"),
+        ("jaipur", "jaipur"),
+        ("venice", "venice"),
+        ("monaco", "monaco"),
+        ("monte carlo", "monaco"),
+        ("maldives", "maldives"),
+        ("maruti 800", "maruti 800"),
+        ("tata nano", "tata nano"),
+        ("bugatti", "bugatti"),
+        ("ferrari", "ferrari"),
+        ("lamborghini", "lamborghini"),
+        ("bertha benz", "benz patent motorwagen"),
+        ("karl benz", "benz patent motorwagen"),
+        ("shinkansen", "shinkansen bullet train"),
+        ("bullet train", "shinkansen bullet train"),
+        ("mariana trench", "deep ocean underwater"),
+        ("challenger deep", "deep ocean underwater"),
+        ("sahara", "sahara desert"),
+        ("neutron star", "pulsar space nebula"),
+        ("venus", "planet venus space"),
+        ("octopus", "octopus underwater"),
+        ("shahad", "honeycomb honey"),
+        ("honey", "honeycomb honey"),
+        ("internet", "fiber optic cables"),
+        ("shark", "shark ocean"),
+        ("dimaag", "human brain neural"),
+        ("brain", "human brain neural"),
+        ("bijli", "lightning thunderstorm"),
+        ("lightning", "lightning thunderstorm"),
+        ("strawberry", "strawberry fruit"),
+        ("sachin", "sachin tendulkar cricket"),
+        ("dhoni", "ms dhoni cricket"),
+        ("shah rukh", "cinema stage spotlight"),
+        ("rahman", "music recording studio"),
     )
-    for k in known:
+    for k, norm in known:
         if k in cl:
-            return k
+            return norm
     return ""
+
+
+def _is_strict_landmark_anchor(anchor):
+    return anchor in {
+        "taj mahal", "burj khalifa", "eiffel tower", "angkor wat", "statue of unity",
+        "golden temple", "konark sun temple", "brihadeeswara temple", "kailasa temple ellora",
+        "akshardham temple delhi", "hawa mahal jaipur", "jaipur", "venice", "monaco",
+        "maldives", "sahara desert", "bugatti", "ferrari", "lamborghini",
+    }
 
 
 def _score_media_meta(query, meta_text, context_text=""):
@@ -1010,25 +1238,68 @@ def _score_media_meta(query, meta_text, context_text=""):
         return -500
     if any(w in ml for w in _STATUE_NOISE) and not any(w in ql for w in ("statue", "sculpture", "murti", "greek", "roman")):
         return -500
-    q_words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) >= 3 and w not in ("the", "and", "for", "with")]
-    score = sum(4 for w in q_words if w in ml)
+    if any(k in ql for k in ("venus", "planet", "space", "saturn", "neutron", "supernova", "pulsar", "solar system")):
+        if any(w in ml for w in _SPACE_NOISE):
+            return -500
+    if any(k in ql for k in ("strawberry", "banana", "berry", "botany", "fruit")):
+        if any(w in ml for w in ("iphone", "macbook", "ipad", "laptop", "smartphone")):
+            return -500
+    if any(k in ql for k in ("bugatti", "ferrari", "lamborghini", "maruti", "tata nano", "benz", "supercar")):
+        if any(w in ml for w in _AUTO_NOISE):
+            return -400
+    if any(k in ql for k in ("honey", "honeycomb", "shahad", "beehive")):
+        if any(w in ml for w in _HONEY_NOISE):
+            return -400
+    if any(k in ql for k in ("brain", "neuron", "dimaag")):
+        if any(w in ml for w in ("office", "handshake", "corporate", "meeting")):
+            return -300
+
+    q_words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) >= 3 and w not in ("the", "and", "for", "with", "from", "into", "over", "near")]
+    core_words = [w for w in q_words if w not in _MODIFIER_WORDS]
+    mod_words = [w for w in q_words if w in _MODIFIER_WORDS]
+    score = sum(6 for w in core_words if w in ml) + sum(1 for w in mod_words if w in ml)
+
     anchor = _extract_subject_anchor(context_text)
     if anchor:
+        a_tokens = [w for w in anchor.split() if len(w) >= 3]
         if anchor in ml:
+            score += 14
+        elif a_tokens and sum(1 for t in a_tokens if t in ml) >= min(2, len(a_tokens)):
             score += 10
-        elif "bridge" in ml and "bridge" not in anchor and "venice" not in ql and "train" not in ql:
+        elif "bridge" in ml and "bridge" not in anchor and "venice" not in ql and "train" not in ql and "golden temple" not in ql:
             return -300
+        elif _is_strict_landmark_anchor(anchor):
+            # Allow sub-scene keywords (e.g. kingfisher, tractor, langar) only if core query word actually matched
+            if not any(w in ml for w in core_words):
+                return -200
     return score
+
+
+def _compact_stock_query(query):
+    """Strip vague/abstract modifiers to keep 2-3 high-signal nouns for stock search."""
+    abstract = {"comparison", "system", "strategy", "marketing", "business", "inspirational", "journey", "story", "section", "cross", "glory", "working", "size"}
+    words = [w for w in re.findall(r"[a-zA-Z0-9]+", query or "") if len(w) >= 2 and w.lower() not in abstract]
+    core = [w for w in words if w.lower() not in _MODIFIER_WORDS]
+    if len(core) >= 2:
+        return " ".join(core[:3])
+    return " ".join(words[:2])
 
 
 def _pexels_candidates(query, key, used, count, context=""):
     picked = []
     anchor = _extract_subject_anchor(context)
+    compact = _compact_stock_query(query)
     attempts = [(query, True), (query, False)]
+    if compact and compact.lower() != query.lower():
+        attempts.extend([(compact, True), (compact, False)])
     if anchor and anchor not in query.lower():
-        attempts.extend([(f"{anchor} {query}", False), (anchor, False)])
-    min_sc = 10 if anchor else 4
+        attempts.append((anchor, False))
+    min_sc = 10 if _is_strict_landmark_anchor(anchor) else 6
+    seen_q = set()
     for q, portrait in attempts:
+        if not q or (q, portrait) in seen_q:
+            continue
+        seen_q.add((q, portrait))
         try:
             vids = pexels_search(q, key, portrait)
         except Exception as e:
@@ -1053,7 +1324,7 @@ def _pexels_candidates(query, key, used, count, context=""):
             if uid in used and fresh:
                 continue
             used.add(uid)
-            picked.append((link, (v.get("user") or {}).get("name", "")))
+            picked.append((link, (v.get("user") or {}).get("name", ""), sc))
         if len(picked) >= count:
             return picked
     return picked
@@ -1078,16 +1349,19 @@ def pixabay_file(hit):
 
 def _pixabay_candidates(query, key, used, count, context=""):
     words = query.split()
+    compact = _compact_stock_query(query)
     two_w = " ".join(words[:2])
     attempts = [query]
-    if two_w and two_w not in attempts:
+    if compact and compact not in attempts:
+        attempts.append(compact)
+    if two_w and two_w.lower() not in _AMBIGUOUS_SINGLE and two_w not in attempts:
         attempts.append(two_w)
     anchor = _extract_subject_anchor(context)
     if anchor and anchor not in query.lower():
-        attempts.extend([f"{anchor} {query}", anchor])
-    if words and words[0].lower() not in _AMBIGUOUS_SINGLE and len(words[0]) >= 4:
+        attempts.append(anchor)
+    if words and words[0].lower() not in _AMBIGUOUS_SINGLE and words[0].lower() not in _MODIFIER_WORDS and len(words[0]) >= 5:
         attempts.append(words[0])
-    min_sc = 10 if anchor else 4
+    min_sc = 10 if _is_strict_landmark_anchor(anchor) else 6
     seen, picked = set(), []
     for q in attempts:
         if not q or q in seen:
@@ -1117,7 +1391,7 @@ def _pixabay_candidates(query, key, used, count, context=""):
             if uid in used and any(("pb", x[2]["id"]) not in used for x in fresh):
                 continue
             used.add(uid)
-            picked.append((link, h.get("user", "")))
+            picked.append((link, h.get("user", ""), sc))
         if len(picked) >= count:
             return picked
     return picked
@@ -1134,7 +1408,7 @@ def provider_name():
     return ", ".join(parts) or "Stock Media"
 
 
-def _pexels_photo_candidates(query, key, used, count, context=""):
+def _pexels_photo_candidates(query, key, used, count, context="", min_sc=6):
     picked = []
     params = {"query": query, "per_page": 15}
     url = "https://api.pexels.com/v1/search?" + urllib.parse.urlencode(params)
@@ -1152,7 +1426,7 @@ def _pexels_photo_candidates(query, key, used, count, context=""):
         if not img_url:
             continue
         sc = _score_media_meta(query, f"{p.get('alt') or ''} {p.get('url') or ''}", context)
-        if sc < 0:
+        if sc < min_sc:
             continue
         valid.append((sc, p, img_url))
     valid.sort(key=lambda x: x[0], reverse=True)
@@ -1169,7 +1443,7 @@ def _pexels_photo_candidates(query, key, used, count, context=""):
     return picked
 
 
-def _pixabay_photo_candidates(query, key, used, count, context=""):
+def _pixabay_photo_candidates(query, key, used, count, context="", min_sc=6):
     params = {
         "key": key,
         "q": query[:100],
@@ -1192,7 +1466,7 @@ def _pixabay_photo_candidates(query, key, used, count, context=""):
         if not img_url or max(h.get("imageWidth") or 0, h.get("imageHeight") or 0) < 700:
             continue
         sc = _score_media_meta(query, h.get("tags") or "", context)
-        if sc < 0:
+        if sc < min_sc:
             continue
         valid.append((sc, h, img_url))
     valid.sort(key=lambda x: x[0], reverse=True)
@@ -1204,7 +1478,7 @@ def _pixabay_photo_candidates(query, key, used, count, context=""):
     return picked
 
 
-def _wikimedia_photo_candidates(query, used, count, context=""):
+def _wikimedia_photo_candidates(query, used, count, context="", min_sc=6):
     """Free real-world landmark/temple/car/celebrity JPEG photos via Wikimedia Commons."""
     params = {
         "action": "query",
@@ -1226,7 +1500,7 @@ def _wikimedia_photo_candidates(query, used, count, context=""):
         print(f"Wikimedia photo search failed for '{query}': {e}")
         return []
 
-    skip_words = ("map", "logo", "icon", "flag", "diagram", "chart", "coat_of_arms", "emblem")
+    skip_words = ("map", "logo", "icon", "flag", "diagram", "chart", "coat_of_arms", "emblem", "signature", "autograph", "poster", "screenshot")
     valid = []
     for pid, page in pages.items():
         if ("wm", pid) in used:
@@ -1250,7 +1524,7 @@ def _wikimedia_photo_candidates(query, used, count, context=""):
         meta = info.get("extmetadata") or {}
         desc = re.sub(r"<[^>]+>", "", (meta.get("ImageDescription") or {}).get("value", ""))
         sc = _score_media_meta(query, f"{title_l} {desc[:250]}", context)
-        if sc < 0:
+        if sc < min_sc:
             continue
         artist = re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", "")).strip()[:40]
         valid.append((sc, pid, img_url, artist or "Wikimedia Commons"))
@@ -1278,9 +1552,23 @@ def _domain_fallback_query(query):
         return "deep space galaxy stars"
     if any(k in ql for k in ("ocean", "sea", "shark", "octopus", "mariana", "coral", "submarine")):
         return "deep blue ocean underwater"
-    if any(k in ql for k in ("brain", "neural", "medical", "honey", "strawberry", "lightning", "storm")):
-        return "science macro nature"
-    return "cinematic landscape"
+    if any(k in ql for k in ("honey", "honeycomb", "bee", "nectar", "shahad")):
+        return "honeycomb honey jar"
+    if any(k in ql for k in ("cricket", "sachin", "dhoni", "stadium", "batsman")):
+        return "cricket stadium match"
+    if any(k in ql for k in ("music", "piano", "studio", "rahman", "orchestra", "concert")):
+        return "music recording studio"
+    if any(k in ql for k in ("cinema", "bollywood", "film", "shah rukh", "mumbai")):
+        return "cinema stage spotlight"
+    if any(k in ql for k in ("car", "supercar", "hypercar", "ferrari", "bugatti", "lamborghini", "maruti", "nano", "benz")):
+        return "sports car road"
+    if any(k in ql for k in ("temple", "mandir", "heritage", "monument", "palace", "fort")):
+        return "ancient indian temple"
+    if any(k in ql for k in ("brain", "neural", "medical", "lightning", "storm")):
+        return "human brain neural" if "brain" in ql or "neural" in ql else "lightning storm sky"
+    if any(k in ql for k in ("strawberry", "banana", "fruit", "botany")):
+        return "fresh strawberries fruit"
+    return "science laboratory research"
 
 
 def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=False, context=""):
@@ -1291,31 +1579,40 @@ def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=Fal
     candidates = []
     words = query.split()
     anchor = _extract_subject_anchor(context)
+    compact = _compact_stock_query(query)
     queries = [query]
+    if compact and compact.lower() != query.lower():
+        queries.append(compact)
     if anchor and anchor not in query.lower():
-        queries.append(f"{anchor} {query}")
+        queries.append(f"{anchor} {compact or query}".strip())
         queries.append(anchor)
     two_w = " ".join(words[:2])
     if two_w and two_w.lower() not in _AMBIGUOUS_SINGLE and two_w not in queries:
         queries.append(two_w)
-    if words and words[0].lower() not in _AMBIGUOUS_SINGLE and len(words[0]) >= 4 and words[0] not in queries:
-        queries.append(words[0])
     fb = _domain_fallback_query(f"{query} {context}")
     if fb and fb not in queries:
         queries.append(fb)
 
     if MEDIA_MODE in ("photos", "hybrid"):
-        min_good = 10 if anchor else 4
+        min_good = 10 if _is_strict_landmark_anchor(anchor) else 6
         for q in queries:
             good_cnt = sum(1 for c in candidates if c[3] >= min_good)
-            if good_cnt >= count and len(candidates) >= count:
+            if good_cnt >= count:
                 break
             if pb_key:
-                candidates.extend(_pixabay_photo_candidates(q, pb_key, used, count, context=context))
+                candidates.extend(_pixabay_photo_candidates(q, pb_key, used, count, context=context, min_sc=min_good))
             if px_key:
-                candidates.extend(_pexels_photo_candidates(q, px_key, used, count, context=context))
-            if len([c for c in candidates if c[3] >= min_good]) < count:
-                candidates.extend(_wikimedia_photo_candidates(q, used, count, context=context))
+                candidates.extend(_pexels_photo_candidates(q, px_key, used, count, context=context, min_sc=min_good))
+            if sum(1 for c in candidates if c[3] >= min_good) < count:
+                candidates.extend(_wikimedia_photo_candidates(q, used, count, context=context, min_sc=min_good))
+        if not candidates and fb:
+            # Relaxed second pass strictly on domain/anchor fallback before giving up
+            for fn_call in (
+                lambda: _pixabay_photo_candidates(fb, pb_key, used, count, context=context, min_sc=2) if pb_key else [],
+                lambda: _pexels_photo_candidates(fb, px_key, used, count, context=context, min_sc=2) if px_key else [],
+                lambda: _wikimedia_photo_candidates(fb, used, count, context=context, min_sc=2),
+            ):
+                candidates.extend(fn_call())
         candidates.sort(key=lambda x: x[3], reverse=True)
         candidates = [(u, w, k) for (u, w, k, _sc) in candidates[:count]]
 
@@ -1323,13 +1620,15 @@ def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=Fal
         need = count if MEDIA_MODE == "videos" else max(1, count - len(candidates))
         v_cands = []
         if px_key:
-            v_cands.extend((u, w, "video") for u, w in _pexels_candidates(query, px_key, used, need, context=context))
+            v_cands.extend((u, w, "video", sc) for u, w, sc in _pexels_candidates(query, px_key, used, need, context=context))
         if len(v_cands) < need and pb_key:
-            v_cands.extend((u, w, "video") for u, w in _pixabay_candidates(query, pb_key, used, need - len(v_cands), context=context))
-        if MEDIA_MODE == "hybrid" and v_cands and candidates:
-            candidates = ([v_cands[0]] + candidates) if prefer_video_first else (candidates[:1] + v_cands[:1] + candidates[1:])
+            v_cands.extend((u, w, "video", sc) for u, w, sc in _pixabay_candidates(query, pb_key, used, need - len(v_cands), context=context))
+        v_cands.sort(key=lambda x: x[3], reverse=True)
+        v_clean = [(u, w, k) for (u, w, k, _sc) in v_cands]
+        if MEDIA_MODE == "hybrid" and v_clean and candidates:
+            candidates = ([v_clean[0]] + candidates) if prefer_video_first else (candidates[:1] + v_clean[:1] + candidates[1:])
         else:
-            candidates.extend(v_cands)
+            candidates.extend(v_clean)
 
     if not candidates:
         raise RuntimeError(f"No stock photos or videos found for '{query}'")
@@ -1803,8 +2102,14 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
                         break
             raw_items = derived[:2] + ["Follow For More"]
         items = _takeaways_for_platform(raw_items, platform)
-        c_font = get_font(40, bold=True)
-        box_w, box_h = 720, 82 + len(items) * 76
+        c_font = get_font(36, bold=True)
+        d_probe = ImageDraw.Draw(canvas)
+        max_tw = max((int(d_probe.textlength(it, font=c_font)) for it in items), default=300)
+        if max_tw > 680:
+            c_font = get_font(32, bold=True)
+            max_tw = max((int(d_probe.textlength(it, font=c_font)) for it in items), default=300)
+        box_w = min(860, max(720, max_tw + 170))
+        box_h = 82 + len(items) * 74
         cx0 = (W - box_w) // 2
         cy0 = CARD_Y + (CARD_H - box_h) // 2
         card_fill = MODERN_CARD if is_modern else ((26, 38, 33, 238) if is_chalk else (252, 250, 245, 242))
