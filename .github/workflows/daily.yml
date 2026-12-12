@@ -2,7 +2,7 @@ name: Daily upload
 
 on:
   schedule:
-    - cron: "30 9 * * *"   # every day at 09:30 UTC (3:00 PM IST)
+    - cron: "30 1 * * *"   # every day at 01:30 UTC (7:00 AM IST)
   workflow_dispatch:        # allows manual run from the Actions tab
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
           VIDEO_LANG: hinglish    # hinglish, hi (Hindi) or en (English)
-          TTS_PROVIDER: edge_first   # edge_first (hi-IN-MadhurNeural -> gemini -> elevenlabs -> gtts) or auto/single provider
+          TTS_PROVIDER: gemini_first # gemini_first (Gemini natural Hindi TTS -> edge -> elevenlabs -> gtts)
           TTS_VOICE: hi-IN-MadhurNeural   # edge-tts fallback voice (or hi-IN-SwaraNeural)
           ELEVENLABS_MODEL: eleven_multilingual_v2   # best natural Hindi/Hinglish quality (or eleven_flash_v2_5 for 2x quota)
           VIDEO_STYLE: editorial  # editorial, modern, chalkboard, sketch, or full
