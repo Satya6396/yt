@@ -58,6 +58,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
           ENABLE_REELS_FEED: "true"   # set "false" to disable feed.xml / GitHub Release upload
+          ENABLE_ZAPIER_FEED: "false"  # set "true" to also generate/update feed.xml for Zapier RSS
         run: |
           if [ "$ENABLE_REELS_FEED" != "true" ]; then exit 0; fi
           ASSET="clip-${{ github.run_number }}.mp4"
