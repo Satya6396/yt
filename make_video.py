@@ -28,9 +28,7 @@ DEFAULT_VOICES = {
     "hinglish": "hi-IN-MadhurNeural",   # native Hindi male; or hi-IN-SwaraNeural (female)
 }
 VOICE = os.environ.get("TTS_VOICE") or DEFAULT_VOICES.get(LANG, "hi-IN-MadhurNeural")
-TTS_PROVIDER = (os.environ.get("TTS_PROVIDER") or "piper_first").strip().lower()  # "piper_first", "edge_first", "gemini_first", "auto", comma list, or single provider
-PIPER_MODEL_PATH = os.environ.get("PIPER_MODEL_PATH") or "models/hi_IN-pratham-medium.onnx"
-_PIPER_VOICE = None
+TTS_PROVIDER = (os.environ.get("TTS_PROVIDER") or "gemini_first").strip().lower()  # "gemini_first", "edge_first", "auto", comma list, or single provider
 GEMINI_TTS_VOICE = os.environ.get("GEMINI_TTS_VOICE") or ("Kore" if LANG == "hi" else "Puck")
 TTS_RATE = os.environ.get("TTS_RATE") or "+3%"
 TTS_PITCH = os.environ.get("TTS_PITCH") or "+0Hz"
@@ -419,33 +417,75 @@ def _discover_gemini_models(key, tts=False):
         return []
 
 
-def _roman_hinglish_to_devanagari(text):
-    """Offline Roman-Hinglish to Devanagari transliteration for Hindi TTS."""
-    try:
-        from indic_transliteration import sanscript
-        converted = sanscript.transliterate(
-            _normalize_tts_line(text), sanscript.ITRANS, sanscript.DEVANAGARI
-        )
-        return converted.strip() or text
-    except Exception as exc:
-        print(f"Offline Hinglish transliteration unavailable; using original text: {exc}")
-        return _normalize_tts_line(text)
-
-
 def _to_devanagari_scenes(texts):
-    """Prepare Hindi speech text locally; captions remain in Roman Hinglish."""
+    """Convert Hinglish/mixed-digit lines into pure phonetic Devanagari for natural Indian TTS."""
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if not texts:
         return texts
-    out = []
-    for line in texts:
-        line = _normalize_tts_line(line)
-        if any("\\u0900" <= ch <= "\\u097f" for ch in line):
-            out.append(line)
-        elif LANG in ("hi", "hinglish") and re.search(r"[A-Za-z]", line):
-            out.append(_roman_hinglish_to_devanagari(line))
-        else:
-            out.append(line)
-    return out
+    needs_deva = LANG == "hinglish" or (
+        LANG == "hi" and any(re.search(r"[A-Za-z0-9]", t or "") for t in texts)
+    )
+    if not needs_deva or not key:
+        return [_normalize_tts_line(t) for t in texts]
+    prompt = (
+        "Rewrite each YouTube Shorts narration line below into pure Devanagari Hindi script exactly as an Indian storyteller speaks it.\n"
+        "Strict rules:\n"
+        "1. Write 100% in Devanagari script — NO English/Roman letters (A-Z) and NO digits (0-9).\n"
+        "2. Spell ALL numbers, decimals, years, percentages, and ordinals in natural spoken Hindi/Indian words "
+        "(e.g., '828' -> 'आठ सौ अट्ठाईस', '163' -> 'एक सौ तिरसठ', '2.5 guna' -> 'ढाई गुना', '1876' -> 'अठारह सौ छिहत्तर', '50%' -> 'पचास परसेंट').\n"
+        "3. Transliterate EVERY English word, place, brand, and letter phonetically into Devanagari as spoken in India "
+        "(e.g., 'Burj Khalifa' -> 'बुर्ज खलीफा', 'Eiffel Tower' -> 'आइफल टावर', 'Y-shape' -> 'वाई शेप', "
+        "'sunset' -> 'सनसेट', 'floors' -> 'फ्लोर्स', 'planned city' -> 'प्लैंड सिटी', 'follow' -> 'फॉलो').\n"
+        "4. Use natural commas (,) and purna viram (।) for clean breathing pauses.\n"
+        "5. Reply ONLY as a JSON array of strings of the exact same length.\n"
+        + json.dumps(texts, ensure_ascii=False)
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
+    }
+    candidates = [
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+    ]
+    tried, discovered, i = set(), False, 0
+    while i < len(candidates):
+        model = candidates[i]
+        i += 1
+        if model in tried:
+            continue
+        tried.add(model)
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-goog-api-key": key},
+            )
+            with http_open(req, timeout=45, tries=2) as r:
+                data = json.load(r)
+            parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            raw = "\n".join(p["text"] for p in parts if p.get("text") and not p.get("thought")).strip()
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw).strip()
+            out = json.loads(raw)
+            if isinstance(out, list) and len(out) == len(texts) and all(isinstance(x, str) and x.strip() for x in out):
+                print("TTS script normalized to phonetic Devanagari via", model)
+                return [_normalize_tts_line(x) for x in out]
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:200]
+            print(f"Devanagari TTS conversion skipped ({model}): HTTP {e.code} {body}")
+            if e.code == 404 and not discovered:
+                discovered = True
+                for m in _discover_gemini_models(key, tts=False):
+                    if m not in tried and m not in candidates:
+                        candidates.append(m)
+        except Exception as e:
+            print(f"Devanagari TTS conversion skipped ({model}): {e}")
+    return [_normalize_tts_line(t) for t in texts]
 
 
 def _map_timings_to_display(display_text, spoken_words, speech_dur):
@@ -888,17 +928,7 @@ def _gemini_tts(text, out_wav):
 
 
 def _synth_with_provider(provider, speak_text, raw_clip):
-    """Synthesize a single clip with a fixed provider."""
-    global _PIPER_VOICE
-    if provider == "piper":
-        from piper_tts import PiperVoice
-        if _PIPER_VOICE is None:
-            if not os.path.exists(PIPER_MODEL_PATH):
-                raise RuntimeError(f"Piper Hindi model not found: {PIPER_MODEL_PATH}")
-            _PIPER_VOICE = PiperVoice.load(PIPER_MODEL_PATH)
-        with wave.open(raw_clip, "wb") as wav_file:
-            _PIPER_VOICE.synthesize_wav(speak_text, wav_file)
-        return []
+    """Synthesize a single clip with a fixed provider ('elevenlabs', 'gemini', 'edge', or 'gtts')."""
     if provider == "elevenlabs":
         el_words = _elevenlabs_tts(speak_text, raw_clip)
         if el_words is None or not os.path.exists(raw_clip) or os.path.getsize(raw_clip) <= 1000:
@@ -979,7 +1009,7 @@ def _refine_words_with_energy(wav_path, display_text, speech_dur):
 
 
 def _synth_single_scene(provider, display_text, speak_text, out_wav, work_dir, tag):
-    ext = "wav" if provider in ("gemini", "piper") else "mp3"
+    ext = "wav" if provider == "gemini" else "mp3"
     raw_clip = f"{work_dir}/raw_{tag}.{ext}"
     tmp_wav = f"{work_dir}/tmp_{tag}.wav"
     try:
@@ -1016,7 +1046,7 @@ def _synth_single_scene(provider, display_text, speak_text, out_wav, work_dir, t
 
 def _resolve_tts_providers():
     """Return ordered list of TTS providers to try for a single-voice lock."""
-    valid = ("piper", "elevenlabs", "gemini", "edge", "gtts")
+    valid = ("elevenlabs", "gemini", "edge", "gtts")
     has_el = bool((os.environ.get("ELEVENLABS_API_KEY") or "").strip())
     has_gem = bool((os.environ.get("GEMINI_API_KEY") or "").strip())
     if "," in TTS_PROVIDER:
@@ -1033,11 +1063,6 @@ def _resolve_tts_providers():
         return out or ["edge", "gtts"]
     if TTS_PROVIDER in valid:
         return [TTS_PROVIDER]
-    if TTS_PROVIDER == "piper_first":
-        providers = ["piper", "edge", "gtts"]
-        if has_gem:
-            providers.insert(2, "gemini")
-        return providers
     if TTS_PROVIDER == "gemini_first":
         providers = []
         if has_gem:
@@ -1839,7 +1864,7 @@ def render_caption_card(text_or_tokens, path, chunk_idx=0, active_idx=-1):
     by0 = (CAPTION_H - box_h) // 2
 
     card = Image.new("RGBA", (W, CAPTION_H), (0, 0, 0, 0))
-    if VIDEO_STYLE in ("modern", "full"):
+    if VIDEO_STYLE == "modern":
         _draw_shadow_card(
             card, [bx0, by0, bx0 + box_w, by0 + box_h], radius=22,
             fill=MODERN_CARD, border=MODERN_BORDER, border_w=2,
@@ -1873,9 +1898,9 @@ def render_caption_card(text_or_tokens, path, chunk_idx=0, active_idx=-1):
         is_num = bool(re.search(r"\d|%", tok))
         is_act = (wi == active_idx)
         if is_act:
-            pill_col = MODERN_GOLD if VIDEO_STYLE in ("modern", "full") else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else HIGHLIGHTER)
+            pill_col = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else HIGHLIGHTER)
             cd.rounded_rectangle([x - 10, by0 + 10, x + tw + 10, by0 + box_h - 10], radius=12, fill=pill_col)
-        if VIDEO_STYLE in ("modern", "full"):
+        if VIDEO_STYLE == "modern":
             color = INK if is_act else (MODERN_GOLD if is_num else MODERN_TEXT)
         elif VIDEO_STYLE == "chalkboard":
             color = INK if is_act else (CHALK_YELLOW if is_num else CHALK_WHITE)
@@ -1888,7 +1913,7 @@ def render_caption_card(text_or_tokens, path, chunk_idx=0, active_idx=-1):
         cd.text((x, y), tok, font=font, fill=color)
         x += tw + space_w
 
-    angle = 0.0 if VIDEO_STYLE in ("modern", "full") else (-0.55 if chunk_idx % 2 == 0 else 0.45)
+    angle = 0.0 if VIDEO_STYLE == "modern" else (-0.55 if chunk_idx % 2 == 0 else 0.45)
     if angle:
         card = card.rotate(angle, resample=Image.Resampling.BICUBIC, center=(W // 2, CAPTION_H // 2))
     img.alpha_composite(card)
@@ -1948,7 +1973,7 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
         heading = _cta_for_platform(heading, platform)
     stat_badge = scene.get("stat") or extract_stat(scene["text"])
     topic_tag = infer_topic_tag(script)
-    is_modern = VIDEO_STYLE in ("modern", "full")
+    is_modern = VIDEO_STYLE == "modern"
     is_chalk = VIDEO_STYLE == "chalkboard"
     is_sketch = VIDEO_STYLE == "sketch"
 
@@ -2037,14 +2062,9 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
     else:
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         draw = ImageDraw.Draw(canvas)
-        # Cinematic full-bleed layout: dark scrims keep headings and captions readable.
-        for y_row in range(0, 430):
-            alpha = int(205 * (1 - y_row / 430) ** 1.55)
-            draw.line([(0, y_row), (W, y_row)], fill=(5, 8, 14, alpha))
-        for y_row in range(1260, H):
-            t = (y_row - 1260) / (H - 1260)
-            alpha = int(220 * (t ** 1.45))
-            draw.line([(0, y_row), (W, y_row)], fill=(5, 8, 14, alpha))
+        for y_row in range(0, 360):
+            alpha = int(175 * (1 - y_row / 360) ** 1.6)
+            draw.line([(0, y_row), (W, y_row)], fill=(12, 12, 14, alpha))
         if not dev and heading:
             h_font = get_font(54, bold=True)
             lines = wrap_text(draw, heading, h_font, W - 120, max_lines=2)
@@ -2147,8 +2167,8 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
                 d.text((cx0 + 122, iy + 1), item, font=c_font, fill=INK)
             iy += 76
 
-    # Bottom Gyan Bites branding + platform CTA pill (also visible on Hindi videos).
-    if (VIDEO_STYLE in FRAMED_STYLES or VIDEO_STYLE == "full") and CHANNEL_NAME:
+    # Bottom Gyan Bites branding + platform CTA pill
+    if not dev and VIDEO_STYLE in FRAMED_STYLES and CHANNEL_NAME:
         b_font = get_font(30, bold=True)
         bd = ImageDraw.Draw(canvas)
         if idx == total_scenes - 1:
@@ -2581,7 +2601,7 @@ def build_video(script, out_path, ig_out_path=None):
         make_bgm_wav(bgm_wav, max(t_cursor, ig_last_dur + sum(shared_durs)) + 0.5)
 
     bar_png = f"{WORK}/bar.png"
-    bar_color = MODERN_GOLD if VIDEO_STYLE in ("modern", "full") else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT)
+    bar_color = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT)
     Image.new("RGBA", (W, 10), bar_color).save(bar_png)
 
     # 1. Assemble & mux YouTube version ("Subscribe")

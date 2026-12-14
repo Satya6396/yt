@@ -447,10 +447,6 @@ def main():
     hashtags = script.get("hashtags") or ("#shorts #facts #information" + (" #hindi" if LANG in ("hi", "hinglish") else ""))
     description = f"{script.get('description', script['title'])}\n\n{credit_line}\n\n{hashtags}"
 
-    if "--preview" in sys.argv:
-        print("PREVIEW ONLY: video rendered as clip.mp4; YouTube/Instagram upload and state update skipped.")
-        sys.exit(0)
-
     yt = get_youtube()
     body = {
         "snippet": {
