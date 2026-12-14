@@ -34,8 +34,9 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
           pip install --upgrade -r requirements.txt pillow
           mkdir -p models
-          python -m piper_tts.download_voices hi_IN-pratham-medium --data-dir models
-          printf 'नमस्ते। यह Piper voice test है।' | piper --model models/hi_IN-pratham-medium.onnx --output_file /tmp/piper-test.wav
+          curl -L --fail --retry 3 -o models/hi_IN-pratham-medium.onnx "https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx"
+          curl -L --fail --retry 3 -o models/hi_IN-pratham-medium.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx.json"
+          python -c "import wave; from piper_tts import PiperVoice; v=PiperVoice.load('models/hi_IN-pratham-medium.onnx'); f=wave.open('/tmp/piper-test.wav','wb'); v.synthesize_wav('नमस्ते। यह पाइपर की आवाज़ का परीक्षण है।', f); f.close()"
 
       - name: Render cinematic preview (uploads disabled)
         env:
