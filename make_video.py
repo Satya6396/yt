@@ -2147,8 +2147,8 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
                 d.text((cx0 + 122, iy + 1), item, font=c_font, fill=INK)
             iy += 76
 
-    # Bottom Gyan Bites branding + platform CTA pill
-    if not dev and (VIDEO_STYLE in FRAMED_STYLES or VIDEO_STYLE == "full") and CHANNEL_NAME:
+    # Bottom Gyan Bites branding + platform CTA pill (also visible on Hindi videos).
+    if (VIDEO_STYLE in FRAMED_STYLES or VIDEO_STYLE == "full") and CHANNEL_NAME:
         b_font = get_font(30, bold=True)
         bd = ImageDraw.Draw(canvas)
         if idx == total_scenes - 1:
