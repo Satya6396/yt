@@ -4,3 +4,4 @@ google-auth-oauthlib
 edge-tts
 gTTS
 pillow
+indic-transliteration

@@ -29,16 +29,16 @@ jobs:
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
-          VIDEO_LANG: hinglish    # hinglish, hi (Hindi) or en (English)
-          TTS_PROVIDER: gemini_first # gemini_first (Gemini natural Hindi TTS -> edge -> elevenlabs -> gtts)
-          TTS_VOICE: hi-IN-MadhurNeural   # edge-tts fallback voice (or hi-IN-SwaraNeural)
+          VIDEO_LANG: hi          # new scripts in Hindi (Devanagari)
+          TTS_PROVIDER: gemini,edge # Gemini first; Edge TTS fallback
+          TTS_VOICE: hi-IN-MadhurNeural   # Edge fallback voice
           ELEVENLABS_MODEL: eleven_multilingual_v2   # best natural Hindi/Hinglish quality (or eleven_flash_v2_5 for 2x quota)
-          VIDEO_STYLE: editorial  # editorial, modern, chalkboard, sketch, or full
+          VIDEO_STYLE: full       # full-screen dark cinematic 9:16
           MEDIA_MODE: hybrid      # hybrid (real video clips + photos + Ken Burns), photos, or videos
           CHANNEL_NAME: "Gyan Bites"
           TTS_RATE: "+3%"         # balanced, natural Hindi pacing (used by edge-tts fallback)
-          USE_GEMINI: "false"     # set "true" to generate unlimited fresh facts scripts via Gemini immediately
-          SCRIPTS_FILE: scripts_hinglish.json,scripts_facts_hinglish.json   # played in this order
+          USE_GEMINI: "true"      # generate each new video script in Hindi (Devanagari)
+          SCRIPTS_FILE: none      # generated scripts; old script files remain unchanged
           NICHE: amazing facts, general knowledge, and surprising real-world information across science, space, history, geography, technology, and nature
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
