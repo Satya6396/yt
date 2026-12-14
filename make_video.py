@@ -1864,7 +1864,7 @@ def render_caption_card(text_or_tokens, path, chunk_idx=0, active_idx=-1):
     by0 = (CAPTION_H - box_h) // 2
 
     card = Image.new("RGBA", (W, CAPTION_H), (0, 0, 0, 0))
-    if VIDEO_STYLE == "modern":
+    if VIDEO_STYLE in ("modern", "full"):
         _draw_shadow_card(
             card, [bx0, by0, bx0 + box_w, by0 + box_h], radius=22,
             fill=MODERN_CARD, border=MODERN_BORDER, border_w=2,
@@ -1898,9 +1898,9 @@ def render_caption_card(text_or_tokens, path, chunk_idx=0, active_idx=-1):
         is_num = bool(re.search(r"\d|%", tok))
         is_act = (wi == active_idx)
         if is_act:
-            pill_col = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else HIGHLIGHTER)
+            pill_col = MODERN_GOLD if VIDEO_STYLE in ("modern", "full") else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else HIGHLIGHTER)
             cd.rounded_rectangle([x - 10, by0 + 10, x + tw + 10, by0 + box_h - 10], radius=12, fill=pill_col)
-        if VIDEO_STYLE == "modern":
+        if VIDEO_STYLE in ("modern", "full"):
             color = INK if is_act else (MODERN_GOLD if is_num else MODERN_TEXT)
         elif VIDEO_STYLE == "chalkboard":
             color = INK if is_act else (CHALK_YELLOW if is_num else CHALK_WHITE)
@@ -1913,7 +1913,7 @@ def render_caption_card(text_or_tokens, path, chunk_idx=0, active_idx=-1):
         cd.text((x, y), tok, font=font, fill=color)
         x += tw + space_w
 
-    angle = 0.0 if VIDEO_STYLE == "modern" else (-0.55 if chunk_idx % 2 == 0 else 0.45)
+    angle = 0.0 if VIDEO_STYLE in ("modern", "full") else (-0.55 if chunk_idx % 2 == 0 else 0.45)
     if angle:
         card = card.rotate(angle, resample=Image.Resampling.BICUBIC, center=(W // 2, CAPTION_H // 2))
     img.alpha_composite(card)
@@ -1973,7 +1973,7 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
         heading = _cta_for_platform(heading, platform)
     stat_badge = scene.get("stat") or extract_stat(scene["text"])
     topic_tag = infer_topic_tag(script)
-    is_modern = VIDEO_STYLE == "modern"
+    is_modern = VIDEO_STYLE in ("modern", "full")
     is_chalk = VIDEO_STYLE == "chalkboard"
     is_sketch = VIDEO_STYLE == "sketch"
 
@@ -2062,9 +2062,14 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
     else:
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         draw = ImageDraw.Draw(canvas)
-        for y_row in range(0, 360):
-            alpha = int(175 * (1 - y_row / 360) ** 1.6)
-            draw.line([(0, y_row), (W, y_row)], fill=(12, 12, 14, alpha))
+        # Cinematic full-bleed layout: dark scrims keep headings and captions readable.
+        for y_row in range(0, 430):
+            alpha = int(205 * (1 - y_row / 430) ** 1.55)
+            draw.line([(0, y_row), (W, y_row)], fill=(5, 8, 14, alpha))
+        for y_row in range(1260, H):
+            t = (y_row - 1260) / (H - 1260)
+            alpha = int(220 * (t ** 1.45))
+            draw.line([(0, y_row), (W, y_row)], fill=(5, 8, 14, alpha))
         if not dev and heading:
             h_font = get_font(54, bold=True)
             lines = wrap_text(draw, heading, h_font, W - 120, max_lines=2)
@@ -2168,7 +2173,7 @@ def render_scene_hud(script, idx, total_scenes, scene, path, platform="youtube")
             iy += 76
 
     # Bottom Gyan Bites branding + platform CTA pill
-    if not dev and VIDEO_STYLE in FRAMED_STYLES and CHANNEL_NAME:
+    if not dev and (VIDEO_STYLE in FRAMED_STYLES or VIDEO_STYLE == "full") and CHANNEL_NAME:
         b_font = get_font(30, bold=True)
         bd = ImageDraw.Draw(canvas)
         if idx == total_scenes - 1:
