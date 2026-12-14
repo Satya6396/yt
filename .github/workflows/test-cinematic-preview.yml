@@ -37,7 +37,7 @@ jobs:
       - name: Render cinematic preview (uploads disabled)
         env:
           VIDEO_LANG: hi
-          TTS_PROVIDER: edge
+          TTS_PROVIDER: gemini,edge # Gemini first; Edge TTS fallback
           TTS_VOICE: hi-IN-MadhurNeural
           TTS_RATE: "+3%"
           VIDEO_STYLE: full
