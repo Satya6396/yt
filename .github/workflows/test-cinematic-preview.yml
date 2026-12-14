@@ -3,7 +3,7 @@ name: Cinematic preview (no upload)
 on:
   push:
     branches:
-      - feature/full-screen-cinematic-shorts
+      - main
     paths:
       - "make_video.py"
       - "main.py"
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: feature/full-screen-cinematic-shorts
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
