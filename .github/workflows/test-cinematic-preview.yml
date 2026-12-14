@@ -33,23 +33,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
           pip install --upgrade -r requirements.txt pillow
-          mkdir -p models
-          curl -L --fail --retry 3 -o models/hi_IN-pratham-medium.onnx "https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx"
-          curl -L --fail --retry 3 -o models/hi_IN-pratham-medium.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx.json"
-          python -c "import wave; from piper_tts import PiperVoice; v=PiperVoice.load('models/hi_IN-pratham-medium.onnx'); f=wave.open('/tmp/piper-test.wav','wb'); v.synthesize_wav('नमस्ते। यह पाइपर की आवाज़ का परीक्षण है।', f); f.close()"
 
       - name: Render cinematic preview (uploads disabled)
         env:
-          VIDEO_LANG: hinglish
-          TTS_PROVIDER: piper_first
+          VIDEO_LANG: hi
+          TTS_PROVIDER: edge
           TTS_VOICE: hi-IN-MadhurNeural
-          PIPER_MODEL_PATH: models/hi_IN-pratham-medium.onnx
           TTS_RATE: "+3%"
           VIDEO_STYLE: full
           MEDIA_MODE: hybrid
           CHANNEL_NAME: "Gyan Bites"
-          SCRIPTS_FILE: scripts_hinglish.json,scripts_facts_hinglish.json
-          USE_GEMINI: "false"
+          SCRIPTS_FILE: none
+          USE_GEMINI: "true"
           IMAGE_PROVIDER: cloudflare
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
