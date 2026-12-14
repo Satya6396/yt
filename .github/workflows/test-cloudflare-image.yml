@@ -1,7 +1,12 @@
 name: Test Cloudflare FLUX image
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - feature/cloudflare-flux-images
+    paths:
+      - cloudflare_images.py
+      - .github/workflows/test-cloudflare-image.yml
 
 jobs:
   test-image:
