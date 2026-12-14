@@ -19,6 +19,8 @@ import wave
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from cloudflare_images import generate_flux_image
+
 LANG = (os.environ.get("VIDEO_LANG") or "en").lower()      # "en", "hi" (Hindi) or "hinglish"
 DEFAULT_VOICES = {
     "en": "en-IN-NeerjaNeural",
@@ -1572,7 +1574,29 @@ def _domain_fallback_query(query):
 
 
 def get_media_for_scene(query, used, out_prefix, count=2, prefer_video_first=False, context=""):
-    """Fetch up to `count` relevant stock photos/videos sorted by metadata match score."""
+    """Fetch relevant media; optionally prefer generated FLUX images, retaining stock fallback."""
+    image_provider = (os.environ.get("IMAGE_PROVIDER") or "stock").strip().lower()
+    if image_provider in ("cloudflare", "cloudflare_first", "flux"):
+        generated = []
+        try:
+            for j in range(count):
+                image_path = f"{out_prefix}_{j}.jpg"
+                scene_prompt = (
+                    f"Cinematic photorealistic 3D documentary scene, vertical 9:16 composition, "
+                    f"high-end film lighting, realistic textures, dramatic atmosphere. "
+                    f"Subject: {query}. Context: {context}. "
+                    f"Shot variation {j + 1} of {count}. No text, no logos, no watermark."
+                )
+                generate_flux_image(scene_prompt, image_path)
+                generated.append((image_path, "photo"))
+            if generated:
+                print(f"Generated {len(generated)} FLUX image(s) for scene: {query}")
+                return generated, ["AI-generated with Cloudflare Workers AI FLUX"]
+        except Exception as exc:
+            print(f"Cloudflare FLUX unavailable; falling back to existing stock media: {exc}")
+            for path, _kind in generated:
+                if os.path.exists(path):
+                    os.remove(path)
     px_key = (os.environ.get("PEXELS_API_KEY") or "").strip()
     pb_key = (os.environ.get("PIXABAY_API_KEY") or "").strip()
 

@@ -1,0 +1,41 @@
+name: Test Cloudflare FLUX image
+
+on:
+  push:
+    branches:
+      - feature/cloudflare-flux-images
+    paths:
+      - cloudflare_images.py
+      - .github/workflows/test-cloudflare-image.yml
+
+jobs:
+  test-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install image dependency
+        run: pip install pillow
+      - name: Generate one test image
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          from cloudflare_images import generate_flux_image
+          generate_flux_image(
+              "Cinematic photorealistic 3D documentary image of a cargo ship in the mysterious Bermuda Triangle, "
+              "dark Atlantic ocean, dramatic storm clouds, volumetric lighting, vertical 9:16 composition, "
+              "high detail, no text, no logo, no watermark",
+              "bermuda-flux-test.png",
+          )
+          print("Cloudflare FLUX test image generated.")
+          PY
+      - name: Upload test image artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bermuda-flux-test
+          path: bermuda-flux-test.png
+          if-no-files-found: error
