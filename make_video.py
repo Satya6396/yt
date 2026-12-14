@@ -2606,7 +2606,7 @@ def build_video(script, out_path, ig_out_path=None):
         make_bgm_wav(bgm_wav, max(t_cursor, ig_last_dur + sum(shared_durs)) + 0.5)
 
     bar_png = f"{WORK}/bar.png"
-    bar_color = MODERN_GOLD if VIDEO_STYLE == "modern" else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT)
+    bar_color = MODERN_GOLD if VIDEO_STYLE in ("modern", "full") else (CHALK_YELLOW if VIDEO_STYLE == "chalkboard" else ACCENT)
     Image.new("RGBA", (W, 10), bar_color).save(bar_png)
 
     # 1. Assemble & mux YouTube version ("Subscribe")
