@@ -43,7 +43,7 @@ jobs:
           VIDEO_STYLE: full
           MEDIA_MODE: hybrid
           CHANNEL_NAME: "Gyan Bites"
-          SCRIPTS_FILE: scripts_hinglish.json
+          SCRIPTS_FILE: scripts_hinglish.json,scripts_facts_hinglish.json
           USE_GEMINI: "false"
           IMAGE_PROVIDER: cloudflare
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
