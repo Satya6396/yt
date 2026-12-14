@@ -1,0 +1,63 @@
+name: Cinematic preview (no upload)
+
+on:
+  push:
+    branches:
+      - feature/full-screen-cinematic-shorts
+    paths:
+      - "make_video.py"
+      - "main.py"
+      - ".github/workflows/test-cinematic-preview.yml"
+      - "scripts_hinglish.json"
+      - "scripts_facts_hinglish.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/full-screen-cinematic-shorts
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg, fonts and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
+          pip install --upgrade -r requirements.txt pillow
+
+      - name: Render cinematic preview (uploads disabled)
+        env:
+          VIDEO_LANG: hinglish
+          TTS_PROVIDER: edge_first
+          TTS_VOICE: hi-IN-MadhurNeural
+          TTS_RATE: "+3%"
+          VIDEO_STYLE: full
+          MEDIA_MODE: hybrid
+          CHANNEL_NAME: "Gyan Bites"
+          SCRIPTS_FILE: scripts_hinglish.json
+          USE_GEMINI: "false"
+          IMAGE_PROVIDER: cloudflare
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: python main.py --preview
+
+      - name: Upload preview MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-screen-cinematic-preview
+          path: |
+            clip.mp4
+            clip_ig.mp4
+          if-no-files-found: error
+          retention-days: 3
