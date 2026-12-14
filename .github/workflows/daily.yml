@@ -33,7 +33,7 @@ jobs:
           TTS_PROVIDER: gemini_first # gemini_first (Gemini natural Hindi TTS -> edge -> elevenlabs -> gtts)
           TTS_VOICE: hi-IN-MadhurNeural   # edge-tts fallback voice (or hi-IN-SwaraNeural)
           ELEVENLABS_MODEL: eleven_multilingual_v2   # best natural Hindi/Hinglish quality (or eleven_flash_v2_5 for 2x quota)
-          VIDEO_STYLE: editorial  # editorial, modern, chalkboard, sketch, or full
+          VIDEO_STYLE: full       # full-screen dark cinematic 9:16
           MEDIA_MODE: hybrid      # hybrid (real video clips + photos + Ken Burns), photos, or videos
           CHANNEL_NAME: "Gyan Bites"
           TTS_RATE: "+3%"         # balanced, natural Hindi pacing (used by edge-tts fallback)
