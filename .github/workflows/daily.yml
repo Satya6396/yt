@@ -23,6 +23,8 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
           pip install --upgrade -r requirements.txt pillow
+          mkdir -p models
+          printf 'नमस्ते। यह Piper voice test है।' | piper --model hi_IN-pratham-medium --download-dir models --output_file /tmp/piper-test.wav
 
       - name: Make video and upload
         env:
@@ -30,8 +32,9 @@ jobs:
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
           VIDEO_LANG: hinglish    # hinglish, hi (Hindi) or en (English)
-          TTS_PROVIDER: gemini_first # gemini_first (Gemini natural Hindi TTS -> edge -> elevenlabs -> gtts)
-          TTS_VOICE: hi-IN-MadhurNeural   # edge-tts fallback voice (or hi-IN-SwaraNeural)
+          TTS_PROVIDER: piper_first # local Hindi Piper first; edge/gTTS fallback
+          TTS_VOICE: hi-IN-MadhurNeural   # Edge fallback voice
+          PIPER_MODEL_PATH: models/hi_IN-pratham-medium.onnx
           ELEVENLABS_MODEL: eleven_multilingual_v2   # best natural Hindi/Hinglish quality (or eleven_flash_v2_5 for 2x quota)
           VIDEO_STYLE: full       # full-screen dark cinematic 9:16
           MEDIA_MODE: hybrid      # hybrid (real video clips + photos + Ken Burns), photos, or videos
