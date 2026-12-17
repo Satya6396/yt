@@ -1,8 +1,6 @@
 name: Daily upload
 
 on:
-  schedule:
-    - cron: "30 11 * * *"  # every day at 11:30 UTC (5:00 PM IST)
   workflow_dispatch:        # allows manual run from the Actions tab
 
 permissions:
